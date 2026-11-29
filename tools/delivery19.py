@@ -250,6 +250,16 @@ def transition_case(case,action,evidence,reviewer=None):
     result.setdefault('history',[]).append({'action':action,'evidence':evidence,'reviewer':reviewer})
     return result
 
+def has_revalidation_identity(domain, value):
+    if isinstance(value, str):
+        return bool(value.strip())
+    if domain == 'driver':
+        return False
+    if isinstance(value, (dict, list)):
+        return bool(value)
+    return type(value) in (bool, int) or isinstance(value, float) and math.isfinite(value)
+
+
 def plan_revalidation(before, after, claims):
     """Compare scoped identities against declared claim dependencies."""
     domains = {
@@ -282,7 +292,8 @@ def plan_revalidation(before, after, claims):
             raise ValueError('claim needs a source evidence SHA-256: ' + name)
         seen.add(name)
         missing = sorted(key for key in dependencies
-                         if before.get(key) is None or after.get(key) is None)
+                         if not has_revalidation_identity(key, before.get(key))
+                         or not has_revalidation_identity(key, after.get(key)))
         affected = sorted(changed.intersection(dependencies))
         if 'experience' in dependencies and after.get('experience') in ('revoked', 'expired'):
             status = 'HISTORICAL_ONLY'

@@ -2,6 +2,8 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -46,6 +48,33 @@ def test_predeclared_scope(case):
     assert {key for key, state in statuses.items() if state == "HISTORICAL_ONLY"} == set(case["historical"])
     assert bool(result["package_changes"]) == case["package_recheck"]
     assert result["execution"] == "NOT_RUN"
+
+
+@pytest.mark.parametrize("driver", ["", " \t", None, {}, {"version": "v1"}])
+def test_revalidate_cli_requires_a_driver_identity(tmp_path, driver):
+    claim = {"id": "output", "depends_on": ["driver"],
+             "checks": ["compare_output"], "evidence_sha256": "a" * 64}
+    identity = {"driver": driver}
+    path = tmp_path / "change.json"
+    path.write_text(json.dumps({"before": identity, "after": identity, "claims": [claim]}),
+                    encoding="utf-8")
+    cli = ORACLE.parents[2] / "tools/delivery19.py"
+    result = json.loads(subprocess.check_output([sys.executable, str(cli), "revalidate", str(path)]))
+    row, = result["claims"]
+    assert row["status"] == "INSUFFICIENT_ASSOCIATION"
+    assert row["missing_identities"] == ["driver"]
+    assert row["manual_review_required"] is True
+    assert result["ordered_checks"] == []
+    assert result["execution"] == "NOT_RUN"
+
+
+@pytest.mark.parametrize("value", [0, False])
+def test_zero_and_false_remain_valid_configuration_identities(value):
+    state = {"shader_compile": value}
+    claims = [{"id": "compile", "depends_on": ["shader_compile"],
+               "checks": ["compile"], "evidence_sha256": "a" * 64}]
+    result = plan_revalidation(state, state.copy(), claims)
+    assert result["claims"][0]["status"] == "STILL_APPLICABLE"
 
 
 def test_known_shader_change_does_not_explain_the_whole_source_delta():

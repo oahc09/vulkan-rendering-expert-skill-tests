@@ -1,5 +1,6 @@
 """Capture and reuse reviewed source bindings for an external Vulkan project."""
 import argparse
+from copy import deepcopy
 import hashlib
 import json
 import subprocess
@@ -55,6 +56,8 @@ def read_binding(root, binding, inputs):
 
 
 def capture(root, config, previous=None):
+    # Keep captured evidence independent of later caller changes to the config.
+    config = deepcopy(config)
     root = root.resolve(strict=True)
     if Path(git(root, "rev-parse", "--show-toplevel").decode("utf-8").strip()).resolve() != root:
         raise ValueError("project root must be the Git checkout root")
