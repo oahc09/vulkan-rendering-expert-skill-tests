@@ -71,3 +71,63 @@ def test_proof_identity_exact_types(value):
 def test_trace_complete_binds_full_content_not_ids():
  t=example();t['events'][1]['size']=32
  assert check(t)['status']=='OBLIGATIONS_NOT_ESTABLISHED'
+
+
+def test_free_waits_for_every_buffer_using_the_same_allocation():
+    trace = example()
+    allocation = trace["allocations"][0]
+    allocation["size"] = 256
+    second = dict(trace["buffers"][0], id="B2", offset=128)
+    trace["buffers"].append(second)
+    bind, write, record, submit, complete = copy.deepcopy(trace["events"][:5])
+    for event in (bind, write, record, submit, complete):
+        event["id"] += "2"
+        if "proof" in event:
+            event["proof"] += "2"
+    bind["buffer"] = write["buffer"] = "B2"
+    write["set"] = record["set"] = "S2"
+    record["cb"] = submit["cb"] = "C2"
+    submit["submission"] = complete["submission"] = "T2"
+    subject = dict(buffer="B2", generation=1, allocation="A", allocation_generation=1)
+    addproof(trace, bind["proof"], "ORDINARY_ALLOCATION_VALID", dict(subject, event=bind["id"]))
+    addproof(trace, write["proof"], "DESCRIPTOR_PAYLOAD_AND_LAYOUT_VALID",
+             dict(subject, event=write["id"], set="S2", offset=0, size=64))
+    addproof(trace, record["proof"], "PIPELINE_LAYOUT_AND_ACCESS_SCOPE",
+             dict(subject, event=record["id"], set="S2", cb="C2", offset=0, size=64, access="READ"))
+    addproof(trace, complete["proof"], "SUBMISSION_ALL_USES_COMPLETED",
+             dict(subject, event=complete["id"], submission="T2",
+                  record_event=record["id"], submit_event=submit["id"]))
+    trace["events"][-1:-1] = [bind, write, record, submit]
+    complete_inventory(trace)
+
+    rejected = check(trace)
+    assert rejected["status"] == "REJECTED_DECLARED_TRACE"
+    assert rejected["reason"] == "pending references forbid free"
+
+    trace["events"].insert(-1, complete)
+    complete_inventory(trace)
+    assert check(trace)["status"] == "CONSISTENT_DECLARED_TRACE"
+
+
+@pytest.mark.parametrize("coverage, expected", [(32, "CONSISTENT_DECLARED_TRACE"),
+                                                (31, "REJECTED_DECLARED_TRACE")])
+def test_dependency_covers_the_actual_intersection_of_descriptor_accesses(coverage, expected):
+    trace = raw_trace()
+    original_write = trace["events"][1]
+    original_write["size"] = 48
+    trace["proofs"][1]["subject"]["size"] = 48
+    trace["proofs"][2]["subject"]["size"] = 48
+    update = dict(original_write, id="write2", proof="write2-proof", offset=16, size=48)
+    trace["events"].insert(5, update)
+    subject = dict(buffer="B", generation=1, allocation="A", allocation_generation=1)
+    addproof(trace, update["proof"], "DESCRIPTOR_PAYLOAD_AND_LAYOUT_VALID",
+             dict(subject, event="write2", set="S", offset=16, size=48))
+    next(p for p in trace["proofs"] if p["id"] == "read2-proof")["subject"].update(offset=16, size=48)
+    trace["events"][-2].update(offset=16, size=coverage)
+    next(p for p in trace["proofs"] if p["id"] == "dep-proof")["subject"].update(offset=16, size=coverage)
+    complete_inventory(trace)
+
+    observed = check(trace)
+    assert observed["status"] == expected
+    if expected == "REJECTED_DECLARED_TRACE":
+        assert observed["reason"] == "dependency identity/range mismatch"
