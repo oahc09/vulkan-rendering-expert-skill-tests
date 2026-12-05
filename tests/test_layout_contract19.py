@@ -81,3 +81,34 @@ def test_update_bidirectional():
 def test_update_unknown(layout,mask,offset,size):assert m.push_update(layout['push_ranges'],mask,offset,size,128)['status']=='UNKNOWN'
 
 def test_empty_ranges_cannot_update():assert m.push_update([],1,0,4,128)['vuids']==['VUID-vkCmdPushConstants-offset-01795']
+
+
+def test_first_bind_at_n_does_not_disturb_an_existing_higher_set(layout):
+    replacement = copy.deepcopy(layout)
+    replacement["set_definitions"][0] = "a" * 64
+    # Set 0 is incompatible. Set 2 already belongs to the replacement layout.
+    # Disturbing set 0 alone does not trigger the rule for a prior binding at N.
+    previous = {0: layout, 2: replacement}
+    first_bind = m.bind_disturbance(previous, replacement, 1)
+    assert first_bind["disturbed"] == [0]
+    assert m.pipeline_access(replacement, replacement, 2, 2 not in first_bind["disturbed"])[
+        "status"
+    ] == "LAYOUT_ACCESS_PERMITTED"
+
+    rebind = m.bind_disturbance(previous | {1: layout}, replacement, 1)
+    assert rebind["disturbed"] == [0, 2]
+    assert m.pipeline_access(replacement, replacement, 2, 2 not in rebind["disturbed"])[
+        "status"
+    ] == "LAYOUT_ACCESS_NOT_ESTABLISHED"
+
+
+def test_pipeline_switch_after_a_push_range_change_does_not_rebind_descriptors(layout):
+    replacement = copy.deepcopy(layout)
+    replacement["push_ranges"][0]["size"] = 12
+    before = copy.deepcopy(layout)
+
+    blocked = m.pipeline_access(layout, replacement, 1, True)
+    assert blocked["status"] == "LAYOUT_ACCESS_NOT_ESTABLISHED"
+    assert blocked["bindings_mutated"] is False
+    assert layout == before
+    assert m.pipeline_access(layout, layout, 1, True)["status"] == "LAYOUT_ACCESS_PERMITTED"
