@@ -132,6 +132,27 @@ def test_a_separately_admissible_encode_feedback_pool_is_not_a_decode_pool():
     ]
 
 
+@pytest.mark.parametrize("direction,codec", [("decode", "VP9"), ("encode", "AV1")])
+def test_registered_non_h264_operations_preserve_profile_comparison(direction, codec):
+    plan = facts(direction)
+    plan["session_profile"].update(
+        codec_operation=f"VK_VIDEO_CODEC_OPERATION_{direction.upper()}_{codec}_BIT_KHR",
+        profile_chain={codec.lower(): {"std_profile": 0}},
+    )
+    plan["pool"]["profile"] = copy.deepcopy(plan["session_profile"])
+    assert assess(**plan)["status"] == "INLINE_QUERY_METADATA_ADMISSIBLE"
+
+
+@pytest.mark.parametrize("profile_owner", ["session", "pool", "both"])
+def test_unregistered_codec_prefix_is_invalid_metadata(profile_owner):
+    plan = facts()
+    for owner, profile in (("session", plan["session_profile"]), ("pool", plan["pool"]["profile"])):
+        if profile_owner in (owner, "both"):
+            profile["codec_operation"] = "VK_VIDEO_CODEC_OPERATION_DECODE_UNREGISTERED_BIT_KHR"
+    with pytest.raises(ValueError, match="unregistered video codec operation"):
+        assess(**plan)
+
+
 @pytest.mark.parametrize("pool_chroma", [0, 1, 4, 0x15])
 def test_monochrome_ignores_the_chroma_depth_field(pool_chroma):
     plan = facts()

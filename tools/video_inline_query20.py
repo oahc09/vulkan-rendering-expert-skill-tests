@@ -13,6 +13,15 @@ MONOCHROME = 1  # VK_VIDEO_CHROMA_SUBSAMPLING_MONOCHROME_BIT_KHR
 # Registered bits in the frozen Vulkan 1.4.368 scope.
 CHROMA_SUBSAMPLINGS = 0x0F
 COMPONENT_DEPTHS = 0x15
+CODEC_DIRECTIONS = {
+    "VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR": "decode",
+    "VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR": "decode",
+    "VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR": "decode",
+    "VK_VIDEO_CODEC_OPERATION_DECODE_VP9_BIT_KHR": "decode",
+    "VK_VIDEO_CODEC_OPERATION_ENCODE_H264_BIT_KHR": "encode",
+    "VK_VIDEO_CODEC_OPERATION_ENCODE_H265_BIT_KHR": "encode",
+    "VK_VIDEO_CODEC_OPERATION_ENCODE_AV1_BIT_KHR": "encode",
+}
 PROFILE_FIELDS = {
     "codec_operation", "chroma_subsampling", "luma_bit_depth", "chroma_bit_depth", "profile_chain"
 }
@@ -53,11 +62,13 @@ def uint32(value, name):
         raise ValueError(f"{name} must be uint32")
 
 
-def canonical_profile(profile, direction):
+def canonical_profile(profile, direction=None):
     if type(profile) is not dict or set(profile) != PROFILE_FIELDS:
         raise ValueError("complete normalized profile fields required")
     codec = profile["codec_operation"]
-    if type(codec) is not str or not codec.startswith(f"VK_VIDEO_CODEC_OPERATION_{direction.upper()}_"):
+    if type(codec) is not str or codec not in CODEC_DIRECTIONS:
+        raise ValueError("unregistered video codec operation in the pinned profile scope")
+    if direction is not None and CODEC_DIRECTIONS[codec] != direction:
         raise ValueError("profile codec operation must match command direction")
     for key in ("chroma_subsampling", "luma_bit_depth", "chroma_bit_depth"):
         uint32(profile[key], key)
@@ -145,11 +156,7 @@ def assess(*, direction, extension_supported, extension_enabled, feature_support
     # The pool may be valid for another codec or for the opposite operation;
     # canonicalize it separately and classify an actual difference as a VUID.
     profile = canonical_profile(session_profile, direction)
-    other = pool["profile"]
-    codec = other.get("codec_operation") if isinstance(other, dict) else None
-    is_encode_pool = isinstance(codec, str) and codec.startswith("VK_VIDEO_CODEC_OPERATION_ENCODE_")
-    other_direction = "encode" if is_encode_pool else "decode"
-    if profile != canonical_profile(other, other_direction):
+    if profile != canonical_profile(pool["profile"]):
         violations.append(profile_vuid)
     if query_count == 1 and first_query < size and target_slot_available is True:
         violations.append(availability_vuid)
