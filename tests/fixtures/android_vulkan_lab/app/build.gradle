@@ -1,0 +1,65 @@
+plugins {
+    id 'com.android.application' version '8.9.0'
+}
+
+android {
+    namespace 'org.vulkanexpert.lab'
+    compileSdk 35
+    ndkVersion '27.0.12077973'
+
+    defaultConfig {
+        applicationId 'org.vulkanexpert.lab'
+        minSdk 28
+        targetSdk 35
+        versionCode 1
+        versionName '0.1'
+        ndk {
+            abiFilters 'x86_64', 'arm64-v8a'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.22.1'
+        }
+    }
+}
+
+def labShaders = file('../../engine_scale_lab/shaders')
+def generatedAssets = layout.buildDirectory.dir('generated/labAssets')
+def shaderSources = fileTree(labShaders) {
+    include '*.comp', '*.vert', '*.frag'
+}
+def glslang = providers.environmentVariable('V22_GLSLANG').orElse('glslangValidator')
+def spirvVal = providers.environmentVariable('V22_SPIRV_VAL').orElse('spirv-val')
+
+tasks.register('buildLabShaders') {
+    inputs.files(fileTree(labShaders))
+    inputs.property('compiler', glslang)
+    inputs.property('validator', spirvVal)
+    outputs.dir(generatedAssets)
+    doLast {
+        def output = generatedAssets.get().dir('shaders').asFile
+        output.mkdirs()
+        shaderSources.files.sort().each { shader ->
+            def binary = new File(output, shader.name + '.spv')
+            exec {
+                commandLine glslang.get(), '-V', '--target-env', 'vulkan1.2',
+                    "-I${labShaders.absolutePath}", shader.absolutePath, '-o', binary.absolutePath
+            }
+            exec {
+                commandLine spirvVal.get(), '--target-env', 'vulkan1.2', binary.absolutePath
+            }
+        }
+    }
+}
+
+android.sourceSets.main.assets.srcDir(generatedAssets)
+tasks.named('preBuild').configure {
+    dependsOn 'buildLabShaders'
+}

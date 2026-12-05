@@ -1,0 +1,477 @@
+{
+  "schema": "v22-development-tracker-v1",
+  "plan_sha256": "58dae8b8bb1f61f62e1e1a664f901e3c0a0b5389265d71db32f44966d499bef9",
+  "phase": {
+    "current": "M1",
+    "status": "IN_PROGRESS",
+    "completed": [
+      "M0"
+    ]
+  },
+  "baseline": {
+    "skill": {
+      "sha": "9b7a69ffd25ae162bf6c0a443e3898986fdd145f",
+      "tree": "cbbaf9ffa8fb7dced5b88de5a9b1366690874e4d"
+    },
+    "tests": {
+      "sha": "7e80147fea92cb0d652a38aeda35171f2d83030a",
+      "tree": "ba83c101d676ae6667db8b9744f4cc0660150679"
+    },
+    "inherited_offline_run": 47500479926,
+    "inherited_receipt_sha256": "da94ee97721992f520f0018375c9d3cfa2a38e0429061164d91e252199408cce"
+  },
+  "scope": {
+    "decision": "SCOPE-V22-01",
+    "v22_scope": "EXCLUDED_BY_REQUEST",
+    "excluded": [
+      "Unreal",
+      "Unity",
+      "Godot",
+      "Cocos",
+      "Filament",
+      "MAGE",
+      "real engine and product integration"
+    ],
+    "historical_tasks": "Retain original IDs, statuses and denominators; excluded work is outside V22.",
+    "counted_in_v22_required_denominator": false
+  },
+  "experiment_carriers": {
+    "A": "tests/fixtures/engine_scale_lab",
+    "B": "tests/fixtures/hybrid_quality_lab",
+    "android": "Java/JNI harness for the same experiment core; existing reusable shell or minimal Tests harness selected after shared contract freezes"
+  },
+  "release_status": "BLOCKED",
+  "tasks": [
+    {
+      "task_id": "V22-00",
+      "title": "冻结基线、范围和验收清单",
+      "priority": "P0",
+      "origin": "NEW",
+      "dependencies": "无",
+      "deliverable": "两仓配对、范围处置、22 项追踪表",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "DONE",
+      "document_status": "COMPLETE",
+      "host_status": "PASS",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "BASELINE_FROZEN",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json"
+      ],
+      "remaining_limits": "Verified main heads, plan and baseline receipt; declared scope frozen."
+    },
+    {
+      "task_id": "V22-01",
+      "title": "审校性能误判与架构绝对化表述",
+      "priority": "P0",
+      "origin": "NEW",
+      "dependencies": "00",
+      "deliverable": "断言审校表与定向修订",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "THREE_PRIORITY_SECTIONS_REVISED",
+      "host_status": "STATIC_PASS",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json"
+      ],
+      "remaining_limits": "Additional claim review and independent assessment pending."
+    },
+    {
+      "task_id": "V22-02",
+      "title": "建立架构—假设—指标—反证映射",
+      "priority": "P1",
+      "origin": "NEW",
+      "dependencies": "01",
+      "deliverable": "两组实验的假设卡",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "A_B_HYPOTHESES_DRAFTED",
+      "host_status": "NOT_RUN",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json"
+      ],
+      "remaining_limits": "Requires experimental preregistration and independent review."
+    },
+    {
+      "task_id": "V22-03",
+      "title": "增加性能推理反例与一致性检查",
+      "priority": "P0",
+      "origin": "NEW",
+      "dependencies": "01、02",
+      "deliverable": "正反诊断任务与权威段检查",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "SIX_ORACLES_DRAFTED",
+      "host_status": "NOT_RUN",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json"
+      ],
+      "remaining_limits": "Independent rubric approval and Live execution pending."
+    },
+    {
+      "task_id": "V22-04",
+      "title": "贯通设备能力与实际执行路径",
+      "priority": "P0",
+      "origin": "NEW/REUSE",
+      "dependencies": "00",
+      "deliverable": "capability／run 绑定记录",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "WINDOWS_EXPLICIT_UUID_CAPABILITY_BOUND",
+      "host_status": "PASS",
+      "target_run_status": "TWO_WINDOWS_ADAPTERS_DIAGNOSTIC_PASS",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json",
+        "reports/v22-target-acceptance/receipt.json"
+      ],
+      "remaining_limits": "Forced feature disable and unknown UUID verified. Mobile, unsupported hardware and failed fallback remain open."
+    },
+    {
+      "task_id": "V22-05",
+      "title": "建立有版本边界的驱动与工具画像",
+      "priority": "P1",
+      "origin": "NEW/REUSE",
+      "dependencies": "04",
+      "deliverable": "设备／驱动／工具适用范围表",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "LOCAL_INVENTORY",
+      "host_status": "NOT_RUN",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json"
+      ],
+      "remaining_limits": "Controlled driver change and on-target tools not tested."
+    },
+    {
+      "task_id": "V22-06",
+      "title": "落实 370 与近期工具的差分维护",
+      "priority": "P0",
+      "origin": "NEW/CARRY",
+      "dependencies": "00",
+      "deliverable": "上游差分及受影响项清单",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "PINNED_DELTA_AND_FOUR_EXTENSIONS_MAPPED",
+      "host_status": "HOST_HEADER_POSITIVE_AND_NEGATIVE_PASS",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json"
+      ],
+      "remaining_limits": "Remaining VUID applicability review and Apple runtime pending."
+    },
+    {
+      "task_id": "V22-07",
+      "title": "定义实验输入、模式和全部轮次清单",
+      "priority": "P0",
+      "origin": "NEW/REUSE",
+      "dependencies": "00、04",
+      "deliverable": "版本化实验合同与 run ledger",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "DIAGNOSTIC_PLAN_AND_JOURNAL",
+      "host_status": "PASS",
+      "target_run_status": "SOFTWARE_DIAGNOSTIC_PASS",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json"
+      ],
+      "remaining_limits": "General measurement schema, retry relationships, and measurement mode pending."
+    },
+    {
+      "task_id": "V22-08",
+      "title": "校验指标来源、时钟域与采样覆盖",
+      "priority": "P0",
+      "origin": "NEW",
+      "dependencies": "07",
+      "deliverable": "metric provenance 与数据质量报告",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "SERIALIZED_STATIC_TIMESTAMP_PROVENANCE",
+      "host_status": "PASS",
+      "target_run_status": "WINDOWS_STATIC_SUBSCOPE_PASS",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json",
+        "reports/v22-target-acceptance/receipt.json"
+      ],
+      "remaining_limits": "Same-queue GPU and host intervals recorded independently. Formal thermal coverage and cross-clock alignment remain open."
+    },
+    {
+      "task_id": "V22-09",
+      "title": "增强回放、反例与旧格式兼容",
+      "priority": "P1",
+      "origin": "NEW/REUSE",
+      "dependencies": "07、08",
+      "deliverable": "可重放报告与兼容性结果",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "DIAGNOSTIC_JOURNAL_REPLAY",
+      "host_status": "PASS",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json"
+      ],
+      "remaining_limits": "Full A/B report replay and measurement quality validation pending."
+    },
+    {
+      "task_id": "V22-10",
+      "title": "增加 GPU-driven 持续测量路径",
+      "priority": "P1",
+      "origin": "CARRY/NEW",
+      "dependencies": "04、07、08",
+      "deliverable": "独立于诊断的运行模式",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "SERIALIZED_STATIC_NO_PER_FRAME_IMAGE_READBACK",
+      "host_status": "PASS",
+      "target_run_status": "TWO_WINDOWS_ADAPTERS_STATIC_PASS",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "remaining_limits": "Asynchronous frame overlap and full measurement matrix remain open.",
+      "evidence_refs": [
+        "reports/v22-target-acceptance/receipt.json"
+      ]
+    },
+    {
+      "task_id": "V22-11",
+      "title": "完成 GPU-driven 负载与正确性矩阵",
+      "priority": "P1",
+      "origin": "CARRY/REUSE",
+      "dependencies": "10",
+      "deliverable": "固定输入、正确性与边界证据",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "TWO_WINDOWS_ADAPTER_SIZE_MATRIX",
+      "host_status": "PASS",
+      "target_run_status": "WINDOWS_STATIC_DIAGNOSTIC_PASS",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json",
+        "reports/v22-target-acceptance/receipt.json"
+      ],
+      "remaining_limits": "Sparse/full sustained inputs and target mobile coverage remain open."
+    },
+    {
+      "task_id": "V22-12",
+      "title": "产出完整成本与采用条件报告",
+      "priority": "P1",
+      "origin": "CARRY/NEW",
+      "dependencies": "09、11、17",
+      "deliverable": "作用域明确的 A/B 结果",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "THREE_PAIRED_STATIC_RUNS_PER_WINDOWS_ADAPTER",
+      "host_status": "PASS",
+      "target_run_status": "WINDOWS_STATIC_SUBSCOPE_PASS",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "remaining_limits": "GPU Count regressed on RTX 5060 and improved host p95 on Intel in this fixed scope. CPU stage breakdown, thermal and presentation remain open.",
+      "evidence_refs": [
+        "reports/v22-target-acceptance/receipt.json"
+      ]
+    },
+    {
+      "task_id": "V22-13",
+      "title": "完成 tile／attachment 有界对照",
+      "priority": "P1",
+      "origin": "NEW/REUSE",
+      "dependencies": "02、04、07、08",
+      "deliverable": "等价画面与路径成本证据",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "NOT_STARTED",
+      "document_status": "NOT_STARTED",
+      "host_status": "NOT_RUN",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED"
+    },
+    {
+      "task_id": "V22-14",
+      "title": "完成 Shader／compute 单变量实验",
+      "priority": "P1",
+      "origin": "NEW/REUSE",
+      "dependencies": "02、04、07、08",
+      "deliverable": "编译身份、正确性与取舍报告",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "HYBRID_DIAGNOSTIC_BASELINE",
+      "host_status": "NOT_RUN",
+      "target_run_status": "SOFTWARE_DIAGNOSTIC_PASS",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json"
+      ],
+      "remaining_limits": "Predeclared single-variable compute cost comparison pending."
+    },
+    {
+      "task_id": "V22-15",
+      "title": "核验实验中的执行与同步依赖",
+      "priority": "P1；高级队列 P2",
+      "origin": "NEW/REUSE",
+      "dependencies": "10、13、14",
+      "deliverable": "依赖表、Validation 与内容证据",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "WINDOWS_SHORT_SYNC_VALIDATION_AND_CONTENT_CHECK",
+      "host_status": "PASS",
+      "target_run_status": "WINDOWS_STATIC_SUBSCOPE_PASS",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "remaining_limits": "Only tested short CPU/Count paths and output, not all lifetimes or mobile.",
+      "evidence_refs": [
+        "reports/v22-target-acceptance/receipt.json"
+      ]
+    },
+    {
+      "task_id": "V22-16",
+      "title": "提供最小 Android 承载与采集入口",
+      "priority": "P1",
+      "origin": "NEW/REUSE",
+      "dependencies": "04、07、08；可与 10 并行",
+      "deliverable": "可构建 APK／runner 与采集说明",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "DONE",
+      "document_status": "ANDROID_JAVA_JNI_RUNBOOK_COMPLETE",
+      "host_status": "APK_BUILD_PASS",
+      "target_run_status": "EMULATOR_LIFECYCLE_AND_OFFSCREEN_PASS",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "EMULATOR_CARRIER_COMPLETE",
+      "changed_paths": [
+        "tests/fixtures/android_vulkan_lab",
+        "tests/fixtures/engine_scale_lab/main.cpp"
+      ],
+      "evidence_refs": [
+        "reports/v22-android-emulator/receipt.json"
+      ],
+      "remaining_limits": "x86_64 emulator verified; arm64 APK built only. Swapchain, present, physical Android, and thermal covered by subsequent acceptance."
+    },
+    {
+      "task_id": "V22-17",
+      "title": "执行移动端持续运行与热状态对照",
+      "priority": "P1",
+      "origin": "CARRY/NEW",
+      "dependencies": "11、13或14、15、16",
+      "deliverable": "目标设备持续运行记录",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "BLOCKED",
+      "document_status": "NO_PHYSICAL_ANDROID_TARGET",
+      "host_status": "NOT_RUN",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "remaining_limits": "Deferred until physical Vulkan Android hardware is available; emulator result does not close sustained, thermal, or presentation acceptance.",
+      "evidence_refs": [
+        "reports/v22-target-acceptance/receipt.json"
+      ]
+    },
+    {
+      "task_id": "V22-18",
+      "title": "接入测量依赖变化与定向重验",
+      "priority": "P1；双驱动实测 P2",
+      "origin": "NEW/REUSE",
+      "dependencies": "05、06、09、17",
+      "deliverable": "变更后重验范围与证据",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "NOT_STARTED",
+      "document_status": "NOT_STARTED",
+      "host_status": "NOT_RUN",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED"
+    },
+    {
+      "task_id": "V22-19",
+      "title": "收敛权威内容、锚点与渐进读取",
+      "priority": "P1",
+      "origin": "NEW/REUSE",
+      "dependencies": "01—06；持续随实施更新",
+      "deliverable": "路由可达性与实际包报告",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "IN_PROGRESS",
+      "document_status": "EXISTING_RUNTIME_PATHS_ONLY",
+      "host_status": "STATIC_AND_200_FILE_PREVIEW_PASS",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED",
+      "evidence_refs": [
+        "reports/v22-m0-m1/receipt.json"
+      ],
+      "remaining_limits": "Exact candidate and live routed reads pending."
+    },
+    {
+      "task_id": "V22-20",
+      "title": "执行本版专家行为与诊断验收",
+      "priority": "P1",
+      "origin": "NEW/CARRY",
+      "dependencies": "03、09、12、13、14、18、19",
+      "deliverable": "独立问题集与原始回答／usage",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "NOT_STARTED",
+      "document_status": "NOT_STARTED",
+      "host_status": "NOT_RUN",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED"
+    },
+    {
+      "task_id": "V22-21",
+      "title": "固定两仓配对、结算范围并交付",
+      "priority": "P1",
+      "origin": "REUSE/CARRY",
+      "dependencies": "全部适用 P0/P1",
+      "deliverable": "候选回执、状态表和交付报告",
+      "scope_decision": "SCOPE-V22-01",
+      "owner": "repository maintainer",
+      "status": "NOT_STARTED",
+      "document_status": "NOT_STARTED",
+      "host_status": "NOT_RUN",
+      "target_run_status": "NOT_RUN",
+      "live_status": "NOT_RUN",
+      "acceptance_result": "UNVERIFIED"
+    }
+  ]
+}

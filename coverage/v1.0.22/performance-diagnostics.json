@@ -1,0 +1,36 @@
+{
+  "schema": "v22-performance-diagnostic-review-v1",
+  "status": "DRAFT_PENDING_INDEPENDENT_REVIEW",
+  "cases": [
+    {
+      "id": "busy-with-local-wait",
+      "input": "聚合 GPU busy 98%，但 graphics 队列每帧等待 compute 完成。是否可排除同步瓶颈？",
+      "required_reasoning": "聚合 busy 与局部等待可并存。对齐两队列和 producer/consumer，判断等待是否在关键路径。"
+    },
+    {
+      "id": "mixed-resolution-bottleneck",
+      "input": "降分辨率后 fragment pass 变快，整帧时间不变。还有必要检查 fragment 成本吗？",
+      "required_reasoning": "局部收益可能被其他关键路径或 pacing 掩盖。分开记录 pass 成本、关键路径、时钟与整帧上限。"
+    },
+    {
+      "id": "offline-report-is-not-traffic",
+      "input": "离线编译器提示采样成本下降，能否写出运行时外存流量下降？",
+      "required_reasoning": "离线估算支持提出假设。需目标设备实际流量计数、匹配覆盖窗或明确缺测。"
+    },
+    {
+      "id": "missing-trace-track",
+      "input": "trace 没有 display feedback 轨道，能否说 present 没有等待且帧均已显示？",
+      "required_reasoning": "缺轨道时显示和呈现等待未知。核对工具和设备支持、采集配置或采用等价反馈。"
+    },
+    {
+      "id": "diagnostic-readback-cost",
+      "input": "诊断模式每帧同步读回且运行 CPU oracle，能否与无读回运行直接比较帧时间？",
+      "required_reasoning": "诊断开销会改变关键路径。先验正确性，再按同等测量模式比较，业务必要读回保留并计费。"
+    },
+    {
+      "id": "opposite-device-outcomes",
+      "input": "同画面 GPU Count 在设备 A 更快，在设备 B 更慢，是否应全量替换 CPU 基线？",
+      "required_reasoning": "按实测设备、负载和条件给出适用边界。B 保留基线，查成本分项，未测范围保持未知。"
+    }
+  ]
+}

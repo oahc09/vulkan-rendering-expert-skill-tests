@@ -14,9 +14,21 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 #include <vulkan/vulkan.h>
 #include "visibility_contract.h"
+
+std::string hexDeviceUUID(const uint8_t (&bytes)[VK_UUID_SIZE]) {
+  const char hex[] = "0123456789abcdef";
+  std::string result;
+  result.reserve(2 * VK_UUID_SIZE);
+  for (uint8_t byte : bytes) {
+    result += hex[byte >> 4];
+    result += hex[byte & 15];
+  }
+  return result;
+}
 #define VK(call)                                                               \
   do {                                                                         \
     VkResult checked_result_ = (call);                                         \
@@ -67,6 +79,7 @@ struct Vulkan {
   VkDebugUtilsMessengerEXT messenger{};
   VkPhysicalDevice physical{};
   VkDevice device{};
+  PFN_vkCmdDrawIndirectCount drawIndirectCount{};
   VkQueue queue{};
   uint32_t family{};
   VkPhysicalDeviceProperties properties{};
@@ -94,7 +107,9 @@ struct Vulkan {
   uint32_t width = 65, height = 49, levels = 1, n;
   uint64_t allocated = 0;
   std::string shaders;
-  Vulkan(uint32_t size, std::string shaderDir, bool forceLow)
+  Vulkan(uint32_t size, std::string shaderDir, bool forceLow,
+         const std::string &requestedUUID = {},
+         std::vector<const char *> instanceExtensions = {})
       : n(size), shaders(shaderDir) {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "Engine Scale Lab";
@@ -119,10 +134,11 @@ struct Vulkan {
     if (validation) {
       info.enabledLayerCount = 1;
       info.ppEnabledLayerNames = &layer;
-      info.enabledExtensionCount = 1;
-      info.ppEnabledExtensionNames = &ext;
+      instanceExtensions.push_back(ext);
       info.pNext = &di;
     }
+    info.enabledExtensionCount = uint32_t(instanceExtensions.size());
+    info.ppEnabledExtensionNames = instanceExtensions.data();
     VK(vkCreateInstance(&info, nullptr, &instance));
     if (validation) {
       auto fn = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
@@ -135,6 +151,22 @@ struct Vulkan {
       throw std::runtime_error("BLOCKED: no Vulkan device");
     std::vector<VkPhysicalDevice> list(devices);
     VK(vkEnumeratePhysicalDevices(instance, &devices, list.data()));
+    if (!requestedUUID.empty()) {
+      std::vector<VkPhysicalDevice> matches;
+      for (auto pd : list) {
+        VkPhysicalDeviceIDProperties id{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+        VkPhysicalDeviceProperties2 queried{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        queried.pNext = &id;
+        vkGetPhysicalDeviceProperties2(pd, &queried);
+        if (hexDeviceUUID(id.deviceUUID) == requestedUUID)
+          matches.push_back(pd);
+      }
+      if (matches.size() != 1)
+        throw std::runtime_error("BLOCKED: requested device UUID is absent or ambiguous");
+      list = std::move(matches);
+    }
     for (auto pd : list) {
       uint32_t num = 0;
       vkGetPhysicalDeviceQueueFamilyProperties(pd, &num, nullptr);
@@ -159,6 +191,15 @@ struct Vulkan {
     if (properties.apiVersion < VK_API_VERSION_1_2)
       throw std::runtime_error(
           "Fixture requires Vulkan1.2; engine baseline need not");
+    VkPhysicalDeviceDriverProperties driver{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceIDProperties deviceId{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+    deviceId.pNext = &driver;
+    VkPhysicalDeviceProperties2 queried{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    queried.pNext = &deviceId;
+    vkGetPhysicalDeviceProperties2(physical, &queried);
     VkPhysicalDeviceVulkan12Features f12{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
@@ -184,6 +225,9 @@ struct Vulkan {
     dc.queueCreateInfoCount = 1;
     dc.pQueueCreateInfos = &qi;
     VK(vkCreateDevice(physical, &dc, nullptr, &device));
+    if (countEnabled)
+      drawIndirectCount = reinterpret_cast<PFN_vkCmdDrawIndirectCount>(
+          vkGetDeviceProcAddr(device, "vkCmdDrawIndirectCount"));
     vkGetDeviceQueue(device, family, 0, &queue);
     if (properties.limits.maxPerStageDescriptorStorageBuffers < 7 ||
         properties.limits.maxDescriptorSetStorageBuffers < 7 ||
@@ -370,6 +414,29 @@ struct Vulkan {
               << ",\"multiDrawIndirect\":" << mdi
               << ",\"drawIndirectCount\":" << countEnabled
               << ",\"allocated_bytes\":" << allocated << "}\n";
+    std::cout << "{\"capability_snapshot\":{\"device_uuid\":\""
+              << hexDeviceUUID(deviceId.deviceUUID)
+              << "\",\"selection\":\""
+              << (requestedUUID.empty() ? "first_graphics_compute_queue" : "explicit_uuid")
+              << "\",\"vendor_id\":" << properties.vendorID
+              << ",\"device_id\":" << properties.deviceID
+              << ",\"driver_id\":" << driver.driverID
+              << ",\"driver_version\":" << properties.driverVersion
+              << ",\"api_version\":" << properties.apiVersion
+              << ",\"device_type\":" << properties.deviceType
+              << ",\"queue_family\":" << family
+              << ",\"queue_index\":0,\"timestamp_valid_bits\":" << timestampBits
+              << ",\"timestamp_period_ns\":" << properties.limits.timestampPeriod
+              << ",\"timestamps_selected\":" << timestamps
+              << ",\"max_draw_indirect_count\":" << properties.limits.maxDrawIndirectCount
+              << ",\"force_low_requested\":" << forceLow
+              << ",\"supported\":{\"firstInstance\":"
+              << f2.features.drawIndirectFirstInstance
+              << ",\"multiDrawIndirect\":" << f2.features.multiDrawIndirect
+              << ",\"drawIndirectCount\":" << f12.drawIndirectCount
+              << "},\"enabled\":{\"firstInstance\":" << firstInstance
+              << ",\"multiDrawIndirect\":" << mdi
+              << ",\"drawIndirectCount\":" << countEnabled << "}}}\n";
   }
   uint32_t memoryType(uint32_t bits, VkMemoryPropertyFlags flags) {
     for (uint32_t i = 0; i < mem.memoryTypeCount; i++)
@@ -995,8 +1062,10 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
     } else if (compact) {
       if (p.capacity > v.properties.limits.maxDrawIndirectCount)
         throw std::runtime_error("Count capacity exceeds maxDrawIndirectCount");
-      vkCmdDrawIndirectCount(v.cb, v.buffers[2].buffer, 0, v.buffers[3].buffer,
-                             0, p.capacity, sizeof(VkDrawIndirectCommand));
+      if (!v.drawIndirectCount)
+        throw std::runtime_error("Enabled Count entry point is unavailable");
+      v.drawIndirectCount(v.cb, v.buffers[2].buffer, 0, v.buffers[3].buffer,
+                          0, p.capacity, sizeof(VkDrawIndirectCommand));
     } else if (v.mdi && v.firstInstance) {
       for (uint32_t off = 0; off < v.n;) {
         uint32_t count =
