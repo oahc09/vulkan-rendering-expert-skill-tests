@@ -331,16 +331,20 @@
       "deliverable": "编译身份、正确性与取舍报告",
       "scope_decision": "SCOPE-V22-01",
       "owner": "repository maintainer",
-      "status": "IN_PROGRESS",
-      "document_status": "HYBRID_DIAGNOSTIC_BASELINE",
-      "host_status": "NOT_RUN",
-      "target_run_status": "SOFTWARE_DIAGNOSTIC_PASS",
+      "status": "DONE",
+      "document_status": "PINNED_DESKTOP_WORKGROUP_COMPARISON",
+      "host_status": "PASS",
+      "target_run_status": "TWO_WINDOWS_ADAPTERS_REDUCTION_PASS",
       "live_status": "NOT_RUN",
-      "acceptance_result": "UNVERIFIED",
+      "acceptance_result": "DESKTOP_SUBSCOPE_PASS",
       "evidence_refs": [
-        "reports/v22-m0-m1/receipt.json"
+        "reports/v22-compute-reduction/receipt.json"
       ],
-      "remaining_limits": "Predeclared single-variable compute cost comparison pending."
+      "remaining_limits": "Desktop shared-memory reduction only. No subgroup path, mobile thermal scope or whole-frame timing inferred.",
+      "changed_paths": [
+        "tests/fixtures/compute_reduction_lab",
+        "tests/fixtures/engine_scale_lab/main.cpp"
+      ]
     },
     {
       "task_id": "V22-15",
@@ -359,7 +363,8 @@
       "acceptance_result": "UNVERIFIED",
       "remaining_limits": "Only tested short CPU/Count paths and output, not all lifetimes or mobile.",
       "evidence_refs": [
-        "reports/v22-target-acceptance/receipt.json"
+        "reports/v22-target-acceptance/receipt.json",
+        "reports/v22-compute-reduction/receipt.json"
       ]
     },
     {
@@ -418,7 +423,7 @@
       "owner": "repository maintainer",
       "status": "DONE",
       "document_status": "SCOPED_MEASUREMENT_REVALIDATION_CONTRACT",
-      "host_status": "PASS",
+      "host_status": "REMOTE_AND_HOST_PASS",
       "target_run_status": "NOT_RUN",
       "live_status": "NOT_RUN",
       "acceptance_result": "HOST_REVALIDATION_SCOPE_PASS",
@@ -427,7 +432,8 @@
         "tests/test_v22_measurement_revalidation.py"
       ],
       "evidence_refs": [
-        "reports/v22-independent-acceptance/receipt.json"
+        "reports/v22-independent-acceptance/receipt.json",
+        "reports/v22-independent-acceptance/ci-47509917418-attempt-1/evidence/receipt.json"
       ],
       "remaining_limits": "Host acceptance only. Second desktop environment input is multi-factor, not a driver-only experiment."
     },

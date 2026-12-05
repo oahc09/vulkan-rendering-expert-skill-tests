@@ -1,0 +1,24 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+layout(local_size_x_id = 0) in;
+shared uint partial[64];
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint segment = gl_WorkGroupID.x;
+    uint first = segment * 128u;
+    uint sum = 0u;
+    for (uint index = first + lane; index < min(first + 128u, p.n); index += gl_WorkGroupSize.x)
+        sum += source[index].meta.x;
+    partial[lane] = sum;
+    barrier();
+    for (uint stride = gl_WorkGroupSize.x / 2u; stride > 0u; stride /= 2u) {
+        if (lane < stride)
+            partial[lane] += partial[lane + stride];
+        barrier();
+    }
+    if (lane == 0u)
+        obj[segment].meta.x = partial[0];
+}

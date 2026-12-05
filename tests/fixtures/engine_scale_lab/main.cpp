@@ -518,7 +518,7 @@ struct Vulkan {
     VK(vkCreateShaderModule(device, &ci, nullptr, &result));
     return result;
   }
-  VkPipeline compute(std::string name) {
+  VkPipeline compute(std::string name, const VkSpecializationInfo *specialization = nullptr) {
     VkShaderModule sm = shader(name);
     VkComputePipelineCreateInfo ci{
         VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
@@ -526,6 +526,7 @@ struct Vulkan {
     ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     ci.stage.module = sm;
     ci.stage.pName = "main";
+    ci.stage.pSpecializationInfo = specialization;
     ci.layout = layout;
     VkPipeline p;
     VkResult result =
