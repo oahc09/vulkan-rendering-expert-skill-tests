@@ -234,15 +234,16 @@
       "scope_decision": "SCOPE-V22-01",
       "owner": "repository maintainer",
       "status": "IN_PROGRESS",
-      "document_status": "DIAGNOSTIC_JOURNAL_REPLAY",
+      "document_status": "ARCHIVED_DIAGNOSTICS_AND_DESKTOP_AB_REPLAYED",
       "host_status": "PASS",
       "target_run_status": "NOT_RUN",
       "live_status": "NOT_RUN",
-      "acceptance_result": "UNVERIFIED",
+      "acceptance_result": "BOUNDED_DESKTOP_REPLAY_PASS",
       "evidence_refs": [
-        "reports/v22-m0-m1/receipt.json"
+        "reports/v22-m0-m1/receipt.json",
+        "reports/v22-independent-acceptance/receipt.json"
       ],
-      "remaining_limits": "Full A/B report replay and measurement quality validation pending."
+      "remaining_limits": "Static desktop ledgers and timing reports replayed. Formal target measurement replay remains open."
     },
     {
       "task_id": "V22-10",
@@ -372,16 +373,17 @@
       "owner": "repository maintainer",
       "status": "DONE",
       "document_status": "ANDROID_JAVA_JNI_RUNBOOK_COMPLETE",
-      "host_status": "APK_BUILD_PASS",
-      "target_run_status": "EMULATOR_LIFECYCLE_AND_OFFSCREEN_PASS",
+      "host_status": "COMMIT_BOUND_APK_BUILD_PASS",
+      "target_run_status": "COMMIT_BOUND_EMULATOR_LIFECYCLE_AND_OFFSCREEN_PASS",
       "live_status": "NOT_RUN",
-      "acceptance_result": "EMULATOR_CARRIER_COMPLETE",
+      "acceptance_result": "APK_BUILD_AND_EMULATOR_PASS",
       "changed_paths": [
         "tests/fixtures/android_vulkan_lab",
         "tests/fixtures/engine_scale_lab/main.cpp"
       ],
       "evidence_refs": [
-        "reports/v22-android-emulator/receipt.json"
+        "reports/v22-android-emulator/commit-91b9888/verification.json",
+        "reports/v22-android-emulator/commit-91b9888/emulator-qa/receipt.json"
       ],
       "remaining_limits": "x86_64 emulator verified; arm64 APK built only. Swapchain, present, physical Android, and thermal covered by subsequent acceptance."
     },
@@ -414,12 +416,20 @@
       "deliverable": "变更后重验范围与证据",
       "scope_decision": "SCOPE-V22-01",
       "owner": "repository maintainer",
-      "status": "NOT_STARTED",
-      "document_status": "NOT_STARTED",
-      "host_status": "NOT_RUN",
+      "status": "DONE",
+      "document_status": "SCOPED_MEASUREMENT_REVALIDATION_CONTRACT",
+      "host_status": "PASS",
       "target_run_status": "NOT_RUN",
       "live_status": "NOT_RUN",
-      "acceptance_result": "UNVERIFIED"
+      "acceptance_result": "HOST_REVALIDATION_SCOPE_PASS",
+      "changed_paths": [
+        "tools/delivery19.py",
+        "tests/test_v22_measurement_revalidation.py"
+      ],
+      "evidence_refs": [
+        "reports/v22-independent-acceptance/receipt.json"
+      ],
+      "remaining_limits": "Host acceptance only. Second desktop environment input is multi-factor, not a driver-only experiment."
     },
     {
       "task_id": "V22-19",

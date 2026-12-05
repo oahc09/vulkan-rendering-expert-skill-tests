@@ -260,13 +260,16 @@ def has_revalidation_identity(domain, value):
     return type(value) in (bool, int) or isinstance(value, float) and math.isfinite(value)
 
 
-def plan_revalidation(before, after, claims):
+REVALIDATION_DOMAINS = frozenset({
+    'project_source', 'shader_interface', 'attachment', 'retirement',
+    'shader_compile', 'driver', 'validation_layer', 'device', 'tool',
+    'spec_rule', 'experience', 'documentation', 'skill_package', 'tests',
+})
+
+
+def plan_revalidation(before, after, claims, *, measurement_domains=frozenset()):
     """Compare scoped identities against declared claim dependencies."""
-    domains = {
-        'project_source', 'shader_interface', 'attachment', 'retirement',
-        'shader_compile', 'driver', 'validation_layer', 'device', 'tool',
-        'spec_rule', 'experience', 'documentation', 'skill_package', 'tests',
-    }
+    domains = REVALIDATION_DOMAINS | measurement_domains
     keys = before.keys() | after.keys()
     changed = {key for key in keys if before.get(key) != after.get(key)}
     unclassified = sorted(changed - domains)
@@ -314,6 +317,48 @@ def plan_revalidation(before, after, claims):
             'ordered_checks': list(dict.fromkeys(check for row in results
                                   if row['status'] == 'REVALIDATE' for check in row['checks'])),
             'execution': 'NOT_RUN'}
+
+
+MEASUREMENT_BUILD = ('sdk', 'shader_compile')
+MEASUREMENT_RUNTIME = (*MEASUREMENT_BUILD, 'loader', 'driver', 'device')
+TRACE_MEASUREMENT = ('collector', 'trace_sql', 'trace_schema')
+MEASUREMENT_CLAIMS = {
+    'build_identity': (MEASUREMENT_BUILD, 'verify_build_identity'),
+    'content_equivalence': ((*MEASUREMENT_RUNTIME, 'quality_scope'), 'compare_reference_output'),
+    'validation': ((*MEASUREMENT_RUNTIME, 'validation_layer', 'spec_rule'), 'recheck_validation'),
+    'gpu_intervals': ((*MEASUREMENT_RUNTIME, 'collector', 'timestamp_scope'), 'verify_gpu_intervals'),
+    'trace_summary': (('device', 'driver', *TRACE_MEASUREMENT), 'replay_trace_summary'),
+    'ab_decision': ((*MEASUREMENT_RUNTIME, *TRACE_MEASUREMENT, 'timestamp_scope',
+                     'quality_scope', 'thermal_scope', 'validation_layer'), 'repeat_matched_ab'),
+}
+MEASUREMENT_IDENTITIES = frozenset(
+    dependency for dependencies, _ in MEASUREMENT_CLAIMS.values() for dependency in dependencies
+)
+
+
+def plan_measurement_revalidation(before, after, evidence_sha256, *, profile='trace-backed'):
+    """Plan v22 checks without modifying the archived measurement or v21 API."""
+    if profile not in ('trace-backed', 'native-timestamps'):
+        raise ValueError('unsupported measurement revalidation profile')
+    for snapshot in (before, after):
+        if not isinstance(snapshot, dict):
+            raise ValueError('measurement identities must be an object')
+        for name, identity in snapshot.items():
+            if name in MEASUREMENT_IDENTITIES and identity is not None and not isinstance(identity, str):
+                raise ValueError(f'{name} must be a versioned text identity or null')
+    claims = []
+    for name, (dependencies, check) in MEASUREMENT_CLAIMS.items():
+        if profile == 'native-timestamps':
+            if name == 'trace_summary':
+                continue
+            dependencies = tuple(key for key in dependencies if key not in ('trace_sql', 'trace_schema'))
+        claims.append({'id': name, 'depends_on': dependencies, 'checks': [check],
+                       'evidence_sha256': evidence_sha256})
+    result = plan_revalidation(before, after, claims, measurement_domains=MEASUREMENT_IDENTITIES)
+    result['scope'] = 'MEASUREMENT_REVALIDATION_PLAN_V22'
+    result['profile'] = profile
+    return result
+
 
 def seal(matrix):
     required=('knowledge','expert_delivery','support_matrix','release')
@@ -392,7 +437,7 @@ def upstream_preflight(facts):
     return {'status': status, 'execution': 'NOT_RUN'}
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('operation',choices=['decide','correlate','correlate-run','revalidate','upstream-preflight','business-cost','seal']);p.add_argument('input',type=Path)
+    p=argparse.ArgumentParser();p.add_argument('operation',choices=['decide','correlate','correlate-run','revalidate','measurement-revalidate','upstream-preflight','business-cost','seal']);p.add_argument('input',type=Path)
     p.add_argument('--profile', type=Path, help='exact reviewed project profile for correlate-run')
     a=p.parse_args();raw=a.input.read_bytes()
     if len(raw)>2_000_000: p.error('input budget exceeded')
@@ -406,6 +451,9 @@ def main():
     data=json.loads(raw)
     if a.operation == 'revalidate':
         result = plan_revalidation(data['before'], data['after'], data['claims'])
+    elif a.operation == 'measurement-revalidate':
+        result = plan_measurement_revalidation(data['before'], data['after'], data['evidence_sha256'],
+                                               profile=data.get('profile', 'trace-backed'))
     elif a.operation == 'upstream-preflight':
         result = upstream_preflight(data)
     elif a.operation == 'business-cost':
