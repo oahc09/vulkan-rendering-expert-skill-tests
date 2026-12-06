@@ -1,4 +1,4 @@
-"""Measure the serialized opaque-frustum pair with predeclared A/B rounds."""
+"""Measure serialized opaque-frustum pairs with predeclared A/B rounds."""
 import argparse
 import hashlib
 import json
@@ -38,9 +38,11 @@ def check_frame_pairs(rows, run_id, first, count, arm):
             raise ValueError('wrong sample payload for frame pair')
 
 
-def inspect_output(path, device, arm, frames, *, run_id=None, warmup_frames=None):
+def inspect_output(path, device, arm, frames, *, run_id=None, warmup_frames=None,
+                   dynamic_updates=None, instances=None, force_low=False):
     rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line.startswith('{')]
-    if not rows or rows[-1] != {'status': 'PASS', 'scope': 'serialized_static_offscreen_measurement',
+    scope = 'serialized_dynamic_offscreen_measurement' if dynamic_updates else 'serialized_static_offscreen_measurement'
+    if not rows or rows[-1] != {'status': 'PASS', 'scope': scope,
                                 'final_image_compare': 'PASS'}:
         raise ValueError('missing successful final image comparison')
     capabilities = [row['capability_snapshot'] for row in rows if 'capability_snapshot' in row]
@@ -88,17 +90,45 @@ def inspect_output(path, device, arm, frames, *, run_id=None, warmup_frames=None
             'host_interval_sum_ms': sum(host_ms), 'timestamp_checks': check,
             'capability_snapshot': capability, 'validation_enabled': bool(validation),
             'final_image_compare': 'PASS'}
+    if dynamic_updates:
+        changed = instances if dynamic_updates == 'full' else instances // 100
+        workload, = [row for row in rows if 'dynamic_updates' in row]
+        if workload != {'dynamic_updates': dynamic_updates, 'changed_objects': changed, 'calibrated_states': 2}:
+            raise ValueError('dynamic workload does not match plan')
+        if capability['force_low_requested'] != int(force_low):
+            raise ValueError('dynamic capability control does not match plan')
+        if force_low and any(capability['enabled'][field]
+                             for field in ('firstInstance', 'multiDrawIndirect', 'drawIndirectCount')):
+            raise ValueError('forced-low run enabled a disabled indirect capability')
+        if arm == 'count' and not capability['enabled']['drawIndirectCount']:
+            raise ValueError('Count measurement did not enable Count')
+        bytes_written = changed * 32
+        allocations = {row['lab_allocation_bytes'] for row in frame_rows}
+        if (any(row['host_mapped_write_bytes'] != bytes_written for row in frame_rows)
+                or len(allocations) != 1 or any(type(size) is not int or size <= 0 for size in allocations)):
+            raise ValueError('dynamic mapped-write or allocation accounting mismatch')
+        stages = ('host_update_ms', 'host_record_ms', 'host_submit_ms', 'host_fence_wait_ms')
+        for row in frame_rows:
+            intervals = [row[stage] for stage in stages]
+            if (any(type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in intervals)
+                    or not math.isclose(sum(intervals), row['host_serialized_frame_ms'], rel_tol=1e-5, abs_tol=1e-7)):
+                raise ValueError('host stage accounting does not cover the serialized frame')
+        result['dynamic_cost'] = {
+            'workload': workload, 'mapped_write_bytes_per_frame': bytes_written,
+            'lab_allocation_bytes': allocations.pop(),
+            **{stage: summarize([row[stage] for row in frame_rows]) for stage in stages},
+        }
     if identities:
         result['sample_identity'] = {'schema': 'frame-pair-v2', 'run_id': observed_run,
                                      'warmup_frames': warmup, 'measured_frames': frames}
     return result
 
 
-def comparison(rounds, threshold):
+def comparison(rounds, threshold, candidate='count'):
     if not rounds or not all(pair[arm]['status'] == 'PASS'
-                             for pair in rounds for arm in ('cpu', 'count')):
+                             for pair in rounds for arm in ('cpu', candidate)):
         return {'decision': 'NEEDS_MEASUREMENT'}
-    delta = [pair['count']['host_serialized_frame_ms']['p95'] / pair['cpu']['host_serialized_frame_ms']['p95'] - 1
+    delta = [pair[candidate]['host_serialized_frame_ms']['p95'] / pair['cpu']['host_serialized_frame_ms']['p95'] - 1
              for pair in rounds]
     decision = 'NEEDS_MEASUREMENT'
     if any(value > 0 for value in delta):
@@ -106,6 +136,23 @@ def comparison(rounds, threshold):
     elif all(value <= -threshold for value in delta):
         decision = 'BOUNDED_CANDIDATE_ADVANTAGE'
     return {'relative_p95_delta': delta, 'decision': decision}
+
+
+def observe_temperature(selector, device_uuid):
+    try:
+        process = subprocess.run(
+            ['nvidia-smi', '-i', selector, '--query-gpu=uuid,temperature.gpu',
+             '--format=csv,noheader,nounits'],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        result = {'source': 'nvidia-smi', 'exit': process.returncode,
+                  'stdout': process.stdout, 'stderr': process.stderr}
+        identity, temperature = (field.strip() for field in process.stdout.strip().split(','))
+        if process.returncode == 0 and identity.removeprefix('GPU-').replace('-', '') == device_uuid:
+            return result | {'temperature_c': int(temperature)}
+        return result | {'temperature_c': None}
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        return {'source': 'nvidia-smi', 'temperature_c': None, 'error': str(exc)}
 
 
 def main():
@@ -116,11 +163,19 @@ def main():
     parser.add_argument('--instances', type=int, choices=(1000, 10000, 100000), default=10000)
     parser.add_argument('--frames', type=int, default=2000)
     parser.add_argument('--warmup', type=int, default=64)
+    parser.add_argument('--dynamic-updates', choices=('sparse', 'full'))
+    parser.add_argument('--candidate', choices=('count', 'fixed'), default='count')
+    parser.add_argument('--force-low', action='store_true')
+    parser.add_argument('--nvidia-thermal-device', help='Explicit nvidia-smi GPU selector for start/end observations')
     args = parser.parse_args()
     if not 1 <= args.frames <= 100000 or not 0 <= args.warmup <= 1000:
         parser.error('unsupported sample count')
     if len(args.device_uuid) != 32 or any(char not in '0123456789abcdef' for char in args.device_uuid):
         parser.error('device UUID must be 32 lowercase hexadecimal digits')
+    if (args.candidate == 'fixed' or args.force_low or args.nvidia_thermal_device) and not args.dynamic_updates:
+        parser.error('candidate overrides and thermal observations require dynamic measurement')
+    if args.force_low and args.candidate != 'fixed':
+        parser.error('force-low requires the fixed candidate')
     exe = args.build.resolve() / ('engine_scale_lab.exe' if os.name == 'nt' else 'engine_scale_lab')
     shaders = args.build.resolve() / 'shaders'
     plan = {'scope': 'SERIALIZED_STATIC_OFFSCREEN', 'device_uuid': args.device_uuid,
@@ -134,6 +189,12 @@ def main():
             'minimum_p95_improvement_fraction': 0.03,
             'environment': {key: os.environ.get(key) for key in ('VK_DRIVER_FILES', 'VK_LAYER_ENABLES', 'VK_LAYER_PATH')},
             'unobserved': ['presentation', 'thermal_steady_state', 'energy', 'cpu_stage_breakdown']}
+    if args.dynamic_updates:
+        plan.update(scope='SERIALIZED_DYNAMIC_OFFSCREEN', dynamic_updates=args.dynamic_updates,
+                    force_low=args.force_low, candidate=args.candidate,
+                    order=[['cpu', args.candidate], [args.candidate, 'cpu'], ['cpu', args.candidate]],
+                    nvidia_thermal_device=args.nvidia_thermal_device,
+                    unobserved=['presentation', 'thermal_steady_state', 'energy', 'external_memory_traffic'])
     args.out.mkdir(parents=True, exist_ok=False)
     plan['sample_identity'] = 'frame-pair-v2'
     plan['run_ids'] = {f'round-{i}-{arm}': uuid.uuid4().hex
@@ -151,6 +212,10 @@ def main():
                 command = [str(exe), '--shaders', str(shaders), '--instances', str(args.instances),
                            '--device-uuid', args.device_uuid, '--measure-static', arm,
                            '--frames', str(args.frames), '--warmup', str(args.warmup), '--sample-run-id', run_id]
+                if args.dynamic_updates:
+                    command += ['--dynamic-updates', args.dynamic_updates]
+                if args.force_low:
+                    command.append('--force-low')
                 stdout, stderr = (args.out / (name + suffix) for suffix in ('.stdout', '.stderr'))
                 event = {'attempt_id': name, 'run_id': run_id, 'plan_sha256': report['plan_sha256'], 'command': command}
                 journal.write(json.dumps(event | {'event': 'started', 'unix_ns': time.time_ns()}) + '\n')
@@ -158,13 +223,17 @@ def main():
                 os.fsync(journal.fileno())
                 evidence = {'exit_code': None, 'status': 'FAIL'}
                 try:
+                    if args.nvidia_thermal_device:
+                        evidence['temperature_before'] = observe_temperature(args.nvidia_thermal_device, args.device_uuid)
                     with stdout.open('xb') as out_stream, stderr.open('xb') as err_stream:
                         outcome = subprocess.run(command, stdout=out_stream, stderr=err_stream, timeout=180)
                     evidence['exit_code'] = outcome.returncode
                     if outcome.returncode != 0:
                         raise ValueError('measurement process failed')
                     evidence.update(inspect_output(stdout, args.device_uuid, arm, args.frames,
-                                                   run_id=run_id, warmup_frames=args.warmup))
+                                                   run_id=run_id, warmup_frames=args.warmup,
+                                                   dynamic_updates=args.dynamic_updates, instances=args.instances,
+                                                   force_low=args.force_low))
                     current = evidence['capability_snapshot'], evidence['validation_enabled']
                     if identity is None:
                         identity = current
@@ -173,13 +242,16 @@ def main():
                     evidence['status'] = 'PASS'
                 except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
                     evidence['error'] = str(error)
+                finally:
+                    if args.nvidia_thermal_device:
+                        evidence['temperature_after'] = observe_temperature(args.nvidia_thermal_device, args.device_uuid)
                 evidence['sha256'] = {p.name: digest(p) for p in (stdout, stderr) if p.is_file()}
                 journal.write(json.dumps(event | {'event': 'finished', 'unix_ns': time.time_ns()} | evidence) + '\n')
                 journal.flush()
                 os.fsync(journal.fileno())
                 pair[arm] = evidence
             report['rounds'].append(pair)
-    report.update(comparison(report['rounds'], plan['minimum_p95_improvement_fraction']))
+    report.update(comparison(report['rounds'], plan['minimum_p95_improvement_fraction'], args.candidate))
     (args.out / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     print(json.dumps({'decision': report['decision'], 'relative_p95_delta': report.get('relative_p95_delta')}))
     return 0 if 'relative_p95_delta' in report else 1

@@ -1,0 +1,201 @@
+{
+  "schema": "v22-evidence-index-r2-v1",
+  "snapshot_date": "2026-12-06",
+  "last_verified_pair": {
+    "skill": "262ea8e23310966b173bd3d12135bd98266ae2d9",
+    "tests": "f03e117225677189689006efd295ec1dda37c995",
+    "run_id": 47653719044
+  },
+  "physical_android": "NOT_RUN",
+  "release_status": "BLOCKED",
+  "entries": [
+    {
+      "id": "v1.0.22-r2-04-ci-47653719044",
+      "task_ids": [
+        "V22-19",
+        "V22-21"
+      ],
+      "identity": {
+        "skill_sha": "262ea8e23310966b173bd3d12135bd98266ae2d9",
+        "tests_sha": "f03e117225677189689006efd295ec1dda37c995"
+      },
+      "archive": {
+        "kind": "github_actions",
+        "access": "GITHUB_AUTHENTICATED_DOWNLOAD",
+        "url": "https://github.com/oahc09/vulkan-rendering-expert-skill-tests/actions/runs/47653719044/artifacts/15989960463",
+        "expires_at": "2027-03-06T13:13:30Z",
+        "sha256": "47425ba02034d46e279f1cf522922674f9fe7aa1f9a1ff1dd741671989084cd0"
+      },
+      "receipt": {
+        "path": "receipt.json",
+        "sha256": "882de036f511c40845263e2eab6c0ab4d963fbc12e0215d8ed3b2d909e622f32",
+        "attachment_field": "sha256",
+        "attachment_count": 10
+      },
+      "evidence_scope": "exact offline CI and package, excludes model and physical device",
+      "integrity": "VERIFIED_ARCHIVE_AND_ATTACHMENTS",
+      "authenticity": "GITHUB_ACTIONS_RUN",
+      "reproduction_this_round": "ARCHIVE_HASH_CHECK_ONLY"
+    },
+    {
+      "id": "v1.0.22-r2-a-ci-47653719007",
+      "task_ids": [
+        "V22-19",
+        "V22-21"
+      ],
+      "identity": {
+        "skill_sha": "7fd4c0c025c7767766ac856644a12c92320f5df4",
+        "tests_sha": "f03e117225677189689006efd295ec1dda37c995"
+      },
+      "archive": {
+        "kind": "github_actions",
+        "access": "GITHUB_AUTHENTICATED_DOWNLOAD",
+        "url": "https://github.com/oahc09/vulkan-rendering-expert-skill-tests/actions/runs/47653719007/artifacts/15989646515",
+        "expires_at": "2027-03-06T13:13:30Z",
+        "sha256": "4bb148ab0a4d2720b0f0a68edb27756306b47373d23583ec678c107df98cbf53"
+      },
+      "receipt": {
+        "path": "receipt.json",
+        "sha256": "d28b408e153535be08fff132766c2ccdb2884b91f1da69fae257e6a5d7a80044",
+        "attachment_field": "sha256",
+        "attachment_count": 9
+      },
+      "evidence_scope": "exact offline CI and package, excludes model and physical device",
+      "integrity": "VERIFIED_ARCHIVE_AND_ATTACHMENTS",
+      "authenticity": "GITHUB_ACTIONS_RUN",
+      "reproduction_this_round": "ARCHIVE_HASH_CHECK_ONLY"
+    },
+    {
+      "id": "current-v1.0.21-ci-47653719014",
+      "task_ids": [
+        "V22-19",
+        "V22-21"
+      ],
+      "identity": {
+        "skill_sha": "9b7a69ffd25ae162bf6c0a443e3898986fdd145f",
+        "tests_sha": "f03e117225677189689006efd295ec1dda37c995"
+      },
+      "archive": {
+        "kind": "github_actions",
+        "access": "GITHUB_AUTHENTICATED_DOWNLOAD",
+        "url": "https://github.com/oahc09/vulkan-rendering-expert-skill-tests/actions/runs/47653719014/artifacts/15989222433",
+        "expires_at": "2027-03-06T13:13:30Z",
+        "sha256": "5cecd551c2fcef8fbe5d33c67441f8ab8a8520601a3052dd85b9f89cb55ffb78"
+      },
+      "receipt": {
+        "path": "receipt.json",
+        "sha256": "35a47c0d85812c73d84bc53a272162bbea90de9b1ad0b16cfe04aa407c5d5f53",
+        "attachment_field": "sha256",
+        "attachment_count": 9
+      },
+      "evidence_scope": "exact offline CI and package, excludes model and physical device",
+      "integrity": "VERIFIED_ARCHIVE_AND_ATTACHMENTS",
+      "authenticity": "GITHUB_ACTIONS_RUN",
+      "reproduction_this_round": "ARCHIVE_HASH_CHECK_ONLY"
+    },
+    {
+      "id": "desktop-dynamic",
+      "task_ids": [
+        "V22-10",
+        "V22-11",
+        "V22-12",
+        "V22-15"
+      ],
+      "identity": {
+        "skill_base_sha": "262ea8e23310966b173bd3d12135bd98266ae2d9",
+        "tests_base_sha": "f03e117225677189689006efd295ec1dda37c995",
+        "working_tree": "UNCOMMITTED"
+      },
+      "archive": {
+        "kind": "local",
+        "access": "LOCAL_ONLY",
+        "fresh_checkout": "NOT_INCLUDED",
+        "expiration": "NOT_TRACKED"
+      },
+      "receipt": {
+        "path": "reports/v22-r2-closeout-2026-12-06/experiment-summary.json",
+        "sha256": "898b5506fe60747217853efbd36593ddd0e41552c3c14c25d64d6342063db194",
+        "attachment_count": 0
+      },
+      "profile_refs": [
+        "reports/v22-r2-closeout-2026-12-06/host-os.json",
+        "reports/v22-r2-closeout-2026-12-06/vulkaninfo-summary.txt",
+        "reports/v22-r2-closeout-2026-12-06/platform-binaries.json",
+        "reports/v22-r2-closeout-2026-12-06/build-dynamic.cmd",
+        "reports/v22-r2-closeout-2026-12-06/build-tile.cmd",
+        "reports/v22-r2-closeout-2026-12-06/dynamic-sparse/plan.json",
+        "reports/v22-r2-closeout-2026-12-06/tile-rtx-store-correctness/plan.json",
+        "reports/v22-r2-closeout-2026-12-06/msvc-version.log",
+        "reports/v22-r2-closeout-2026-12-06/glslang-version.txt",
+        "reports/v22-r2-closeout-2026-12-06/spirv-val-version.txt",
+        "reports/v22-r2-closeout-2026-12-06/nvidia-profile.txt"
+      ],
+      "evidence_scope": "RTX 5060 dynamic A/B and explicit fixed fallback; desktop attachment access on two adapters",
+      "integrity": "LOCAL_HASHED",
+      "authenticity": "AUTHOR_RUN",
+      "reproduction_this_round": "RERUN_LOCAL",
+      "replay_entry": "checks19/replay_v22_bundle.py replay <dynamic.zip> --expected-sha256 <pin>"
+    },
+    {
+      "id": "android-emulator",
+      "task_ids": [
+        "V22-16"
+      ],
+      "identity": {
+        "skill_base_sha": "262ea8e23310966b173bd3d12135bd98266ae2d9",
+        "tests_base_sha": "f03e117225677189689006efd295ec1dda37c995",
+        "working_tree": "UNCOMMITTED"
+      },
+      "archive": {
+        "kind": "local",
+        "access": "LOCAL_ONLY",
+        "fresh_checkout": "NOT_INCLUDED",
+        "expiration": "NOT_TRACKED"
+      },
+      "receipt": {
+        "path": "reports/v22-r2-closeout-2026-12-06/emulator/receipt.json",
+        "sha256": "5a79efd004c12fb4dc6ee24a5764aea427b5947f7015a5b640ba651ba5ae6005",
+        "attachment_count": 49,
+        "attachment_field": "sha256"
+      },
+      "profile_refs": [
+        "reports/v22-r2-closeout-2026-12-06/emulator/emulator-fingerprint.txt",
+        "reports/v22-r2-closeout-2026-12-06/android-build.log",
+        "reports/v22-r2-closeout-2026-12-06/android-apksigner.log"
+      ],
+      "evidence_scope": "APK rebuild and x86_64 simulator diagnostic lifecycle",
+      "integrity": "LOCAL_HASHED",
+      "authenticity": "AUTHOR_RUN",
+      "reproduction_this_round": "RERUN_LOCAL"
+    },
+    {
+      "id": "spec-applicability",
+      "task_ids": [
+        "V22-06"
+      ],
+      "identity": {
+        "skill_base_sha": "262ea8e23310966b173bd3d12135bd98266ae2d9",
+        "tests_base_sha": "f03e117225677189689006efd295ec1dda37c995",
+        "working_tree": "UNCOMMITTED"
+      },
+      "archive": {
+        "kind": "local",
+        "access": "LOCAL_ONLY",
+        "fresh_checkout": "NOT_INCLUDED",
+        "expiration": "NOT_TRACKED"
+      },
+      "receipt": {
+        "path": "reports/v22-r2-closeout-2026-12-06/upstream-applicability.json",
+        "sha256": "1ac48e6713a8d5703a18e88e0e1d25fcead5652fe08ba11e4d2b9b81f9400067",
+        "attachment_count": 0
+      },
+      "profile_refs": [
+        "reports/v22-r2-closeout-2026-12-06/host-os.json"
+      ],
+      "evidence_scope": "Pinned Registry and VUID scope review",
+      "integrity": "LOCAL_HASHED",
+      "authenticity": "PINNED_UPSTREAM_INPUTS",
+      "reproduction_this_round": "SPEC_REPORT_REBUILT"
+    }
+  ]
+}

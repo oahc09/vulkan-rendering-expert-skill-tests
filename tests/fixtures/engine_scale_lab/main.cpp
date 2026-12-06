@@ -800,10 +800,12 @@ struct SampleIdentity {
 Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
            std::string mode, bool standardAlpha = false,
            uint32_t capacity = UINT32_MAX, bool measureStatic = false,
-           const SampleIdentity *sample = nullptr) {
+           const SampleIdentity *sample = nullptr, uint32_t changedObjects = 0) {
+  using Clock = std::chrono::steady_clock;
   auto started = std::chrono::steady_clock::now();
+  const bool dynamic = changedObjects != 0;
   if (measureStatic && (p.flags != 0 || standardAlpha || capacity != UINT32_MAX ||
-                        (mode != "cpu" && mode != "count")))
+                        (mode != "cpu" && mode != "count" && !(dynamic && mode == "fixed"))))
     throw std::runtime_error("Measurement only supports the calibrated opaque frustum pair");
   const bool gpu = mode == "fixed" || mode == "count";
   p.capacity = capacity == UINT32_MAX ? v.n : capacity;
@@ -813,7 +815,9 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
   p.n = v.n;
   if (v.firstInstance)
     p.flags |= 16u;
-  std::memcpy(v.buffers[0].map, scene.data(), scene.size() * sizeof(Object));
+  const auto writtenBytes = (dynamic ? changedObjects : scene.size()) * sizeof(Object);
+  std::memcpy(v.buffers[0].map, scene.data(), writtenBytes);
+  const auto uploadCompleted = dynamic ? Clock::now() : started;
   // Current-frame trusted wall depth. No history is consumed after
   // camera/viewport changes.
   v.begin();
@@ -865,6 +869,7 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
             VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
   }
   v.stamp(2);
+  const auto prepareStarted = dynamic ? Clock::now() : started;
   if (!measureStatic)
     v.submit();
   const auto cpuHi = measureStatic ? std::vector<float>{} :
@@ -896,7 +901,7 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
   if (gpu && standardAlpha)
     throw std::runtime_error("Order-dependent alpha needs the ordered CPU path");
   bool compact = mode == "count" && v.countEnabled;
-  if (measureStatic && gpu && !compact)
+  if (measureStatic && mode == "count" && !compact)
     throw std::runtime_error("Measurement Count path requires enabled Count and firstInstance");
   if (mode == "count" && !compact)
     std::cout << "{\"fallback\":\"Count unavailable -> fixed slots\"}\n";
@@ -928,6 +933,7 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
   }
   if (!measureStatic)
     v.begin();
+  const auto prepareCompleted = dynamic ? Clock::now() : started;
   v.stamp(3);
   v.barrier(VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_WRITE_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
@@ -1054,7 +1060,15 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
             VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
   }
   v.stamp(7);
-  v.submit();
+  const auto submitStarted = dynamic ? Clock::now() : started;
+  auto submitCompleted = submitStarted;
+  if (dynamic) {
+    v.submitCommands();
+    submitCompleted = Clock::now();
+    v.waitForSubmission();
+  } else {
+    v.submit();
+  }
   const auto fenceCompleted = std::chrono::steady_clock::now();
   if (v.timestamps) {
     struct TimestampSample {
@@ -1100,6 +1114,17 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
     result.wallMs = std::chrono::duration<double, std::milli>(fenceCompleted - started).count();
     std::cout << "{\"measurement_mode\":\"" << mode
               << "\",\"host_serialized_frame_ms\":" << result.wallMs;
+    if (dynamic) {
+      auto ms = [](auto begin, auto end) {
+        return std::chrono::duration<double, std::milli>(end - begin).count();
+      };
+      std::cout << ",\"host_mapped_write_bytes\":" << writtenBytes
+                << ",\"lab_allocation_bytes\":" << v.allocated
+                << ",\"host_update_ms\":" << ms(started, uploadCompleted) + ms(prepareStarted, prepareCompleted)
+                << ",\"host_record_ms\":" << ms(uploadCompleted, prepareStarted) + ms(prepareCompleted, submitStarted)
+                << ",\"host_submit_ms\":" << ms(submitStarted, submitCompleted)
+                << ",\"host_fence_wait_ms\":" << ms(submitCompleted, fenceCompleted);
+    }
     if (sample)
       sample->write("host_frame");
     std::cout << "}\n";
@@ -1186,6 +1211,7 @@ int main(int argc, char **argv) {
     std::string shaders = "build/shaders";
     std::string requestedUUID;
     std::string measurementArm;
+    std::string dynamicUpdates;
     std::string sampleRun;
     uint32_t measurementFrames = 0;
     uint32_t warmupFrames = 0;
@@ -1203,6 +1229,11 @@ int main(int argc, char **argv) {
       }
       else if (arg == "--measure-static" && i + 1 < argc)
         measurementArm = argv[++i];
+      else if (arg == "--dynamic-updates" && i + 1 < argc) {
+        dynamicUpdates = argv[++i];
+        if (dynamicUpdates != "sparse" && dynamicUpdates != "full")
+          throw std::runtime_error("Expected sparse or full dynamic updates");
+      }
       else if (arg == "--sample-run-id" && i + 1 < argc) {
         sampleRun = argv[++i];
         if (sampleRun.size() != 32 ||
@@ -1233,10 +1264,12 @@ int main(int argc, char **argv) {
     }
     if (n != 1000 && n != 10000 && n != 100000)
       throw std::runtime_error("Unsupported workload (no silent downscale)");
-    if (measurementArm.empty() ? measurementFrames != 0 || warmupFrames != 0 || !sampleRun.empty() :
-        ((measurementArm != "cpu" && measurementArm != "count") ||
+    const bool dynamic = !dynamicUpdates.empty();
+    if (measurementArm.empty() ? measurementFrames != 0 || warmupFrames != 0 || !sampleRun.empty() || dynamic :
+        ((measurementArm != "cpu" && measurementArm != "count" && !(dynamic && measurementArm == "fixed")) ||
          measurementFrames == 0 || measurementFrames > 100000 ||
-         warmupFrames > 1000 || !artifactDirectory.empty() || low || requestedUUID.empty()))
+         warmupFrames > 1000 || !artifactDirectory.empty() || (!dynamic && low) ||
+         (dynamic && (sampleRun.empty() || (low && measurementArm == "count"))) || requestedUUID.empty()))
       throw std::runtime_error("Invalid serialized measurement configuration");
     Vulkan vk(n, shaders, low, requestedUUID);
     auto scene = makeScene(n, 0x5eed);
@@ -1244,26 +1277,46 @@ int main(int argc, char **argv) {
     p.zoom = 1;
     p.tick = 1;
     if (!measurementArm.empty()) {
-      if (!vk.countEnabled || !vk.timestamps)
-        throw std::runtime_error("Measurement requires Count and queue timestamps");
+      if ((!dynamic || measurementArm == "count") && !vk.countEnabled)
+        throw std::runtime_error("Requested measurement requires Count");
+      if (!vk.timestamps)
+        throw std::runtime_error("Measurement requires queue timestamps");
       p.viewX = .75f;
       auto reference = run(vk, scene, p, "cpu");
-      compare(reference, run(vk, scene, p, "count"));
+      const auto calibrationArm = vk.countEnabled ? "count" : "fixed";
+      compare(reference, run(vk, scene, p, calibrationArm));
+      std::vector<Object> changed;
+      Result changedReference;
+      const uint32_t changedObjects = dynamicUpdates == "full" ? n :
+                                      dynamic ? n / 100 : 0;
+      if (dynamic) {
+        changed = scene;
+        for (uint32_t i = 0; i < changedObjects; ++i)
+          changed[i].sphere[0] += .125f;
+        changedReference = run(vk, changed, p, "cpu");
+        compare(changedReference, run(vk, changed, p, calibrationArm));
+        if (vk.countEnabled) {
+          compare(reference, run(vk, scene, p, "fixed"));
+          compare(changedReference, run(vk, changed, p, "fixed"));
+        }
+        std::cout << "{\"dynamic_updates\":\"" << dynamicUpdates
+                  << "\",\"changed_objects\":" << changedObjects
+                  << ",\"calibrated_states\":2}\n";
+      }
       if (!sampleRun.empty())
         std::cout << "{\"measurement_identity\":\"frame-pair-v2\",\"run_id\":\""
                   << sampleRun << "\",\"warmup_frames\":" << warmupFrames << "}\n";
       std::cout << "{\"phase\":\"warmup\",\"frames\":" << warmupFrames << "}\n";
-      for (uint32_t frame = 0; frame < warmupFrames; ++frame) {
+      auto measureFrame = [&](uint32_t frame) {
         SampleIdentity identity{sampleRun, frame};
-        run(vk, scene, p, measurementArm, false, UINT32_MAX, true,
-            sampleRun.empty() ? nullptr : &identity);
-      }
+        run(vk, dynamic && frame % 2 ? changed : scene, p, measurementArm,
+            false, UINT32_MAX, true, sampleRun.empty() ? nullptr : &identity, changedObjects);
+      };
+      for (uint32_t frame = 0; frame < warmupFrames; ++frame)
+        measureFrame(frame);
       std::cout << "{\"phase\":\"measurement\",\"frames\":" << measurementFrames << "}\n";
-      for (uint32_t frame = 0; frame < measurementFrames; ++frame) {
-        SampleIdentity identity{sampleRun, warmupFrames + frame};
-        run(vk, scene, p, measurementArm, false, UINT32_MAX, true,
-            sampleRun.empty() ? nullptr : &identity);
-      }
+      for (uint32_t frame = 0; frame < measurementFrames; ++frame)
+        measureFrame(warmupFrames + frame);
       std::cout << "{\"phase\":\"final_readback\"}\n";
       vk.begin();
       vk.transition(vk.color, VK_IMAGE_ASPECT_COLOR_BIT,
@@ -1276,11 +1329,14 @@ int main(int argc, char **argv) {
       vk.barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                  VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
       vk.submit();
-      if (std::memcmp(vk.buffers[7].map, reference.image.data(), reference.image.size()) != 0)
+      const auto &finalImage = dynamic && (warmupFrames + measurementFrames - 1) % 2
+                                   ? changedReference.image : reference.image;
+      if (std::memcmp(vk.buffers[7].map, finalImage.data(), finalImage.size()) != 0)
         throw std::runtime_error("Measurement final image differs from diagnostic reference");
       if (validationErrors)
         throw std::runtime_error("Validation errors=" + std::to_string(validationErrors));
-      std::cout << "{\"status\":\"PASS\",\"scope\":\"serialized_static_offscreen_measurement\","
+      std::cout << "{\"status\":\"PASS\",\"scope\":\""
+                << (dynamic ? "serialized_dynamic_offscreen_measurement" : "serialized_static_offscreen_measurement") << "\","
                    "\"final_image_compare\":\"PASS\"}\n";
       return 0;
     }

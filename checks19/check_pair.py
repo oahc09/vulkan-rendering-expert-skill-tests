@@ -15,11 +15,13 @@ PAIRS = {
     "current-v1.0.21": "coverage/v1.0.21/current-pair.json",
     "v1.0.22-r2-a": "coverage/v1.0.22/r2-a-pair.json",
     "v1.0.22-r2-04": "coverage/v1.0.22/r2-04-pair.json",
+    "v1.0.22-r2-closeout": "coverage/v1.0.22/r2-closeout-pair.json",
 }
 V21 = "current-v1.0.21"
 R2_A = "v1.0.22-r2-a"
 R2_04 = "v1.0.22-r2-04"
-R2_PAIRS = {R2_A, R2_04}
+R2_CLOSEOUT = "v1.0.22-r2-closeout"
+R2_PAIRS = {R2_A, R2_04, R2_CLOSEOUT}
 V21_FORMAT_PAIRS = {V21, *R2_PAIRS}
 CANDIDATE_PAIRS = {"current-v1.0.20", *V21_FORMAT_PAIRS}
 G0_SKILL = "acd49f98d1243d8ebac6e8194848194d47e470a5"
@@ -31,6 +33,12 @@ R2_INPUTS = {
     "v22_task_registry_sha256": "coverage/v1.0.22/tasks.json",
     "evidence_index_sha256": "coverage/v1.0.22/evidence-index-r2.json",
 }
+
+
+def r2_inputs(pair):
+    if pair == R2_CLOSEOUT:
+        return R2_INPUTS | {"closeout_evidence_index_sha256": "coverage/v1.0.22/evidence-index-r2-closeout.json"}
+    return R2_INPUTS
 
 
 def require(condition, message):
@@ -76,7 +84,7 @@ def validate_pair(pair, config):
     if pair in R2_PAIRS:
         require(config["candidate_scope"] == pair and config["r2_plan_sha256"] == R2_PLAN,
                 "R2 candidate scope or plan mismatch")
-        for key in R2_INPUTS:
+        for key in r2_inputs(pair):
             require(hex_pin(config[key], 64), f"missing R2 input pin: {key}")
     require(config["release_status"] == "BLOCKED", "pair is not a release seal")
 
@@ -117,7 +125,7 @@ def verify(skill, pair, config, *, emit=True):
             require(ancestor(ROOT, G0_TESTS, config["tests_baseline"]) and ancestor(skill, G0_SKILL, actual),
                     "candidate pair does not descend from both reviewed G0 bases")
         if pair in R2_PAIRS:
-            for key, relative in R2_INPUTS.items():
+            for key, relative in r2_inputs(pair).items():
                 require(sha256(ROOT / relative) == config[key], f"R2 input hash mismatch: {relative}")
         if emit:
             print(f"Tests checkout {tests_head}; Skill checkout {actual}")
@@ -146,7 +154,7 @@ def prepare_v21(skill, pair=V21):
                   package_manifest_sha256=hashlib.sha256(canonical).hexdigest())
     if pair in R2_PAIRS:
         config.update(candidate_scope=pair, r2_plan_sha256=R2_PLAN)
-        config.update({key: sha256(ROOT / relative) for key, relative in R2_INPUTS.items()})
+        config.update({key: sha256(ROOT / relative) for key, relative in r2_inputs(pair).items()})
     validate_pair(pair, config)
     verify(skill, pair, config, emit=False)
     require(clean_revision(skill, "Skill") == skill_before and clean_revision(ROOT, "Tests") == tests_before,

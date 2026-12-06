@@ -210,14 +210,22 @@ struct VulkanContext {
     VK(vkBeginCommandBuffer(cb, &bi));
   }
 
-  void submit() {
+  void submitCommands() {
     VK(vkEndCommandBuffer(cb));
     VK(vkResetFences(device, 1, &fence));
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.commandBufferCount = 1;
     si.pCommandBuffers = &cb;
     VK(vkQueueSubmit(queue, 1, &si, fence));
+  }
+
+  void waitForSubmission() {
     VK(vkWaitForFences(device, 1, &fence, VK_TRUE, 30'000'000'000ull));
+  }
+
+  void submit() {
+    submitCommands();
+    waitForSubmission();
   }
 
   ~VulkanContext() {

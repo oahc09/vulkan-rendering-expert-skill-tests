@@ -136,9 +136,16 @@ serialized queue submission. The lab retains ownership of its buffers, images,
 descriptors and graphics pipelines. On a failed constructor or normal teardown,
 those resources are released before the shared context destroys its roots.
 
-Construction failure exits the CLI; partially created handles may be reclaimed by the
-process/driver, not by the successfully constructed object's destructor. Therefore
-this fixture does not claim long-running allocation-failure recovery/leak acceptance.
+The constructor releases partially created lab resources before propagating its
+error. The rollback probe covers the registered creation checkpoints and same-process
+reuse. Production allocation pressure and long-running leak behavior remain open.
+
+For the R2 dynamic comparison, pass `--dynamic-updates sparse` or
+`--dynamic-updates full` to the measurement runner. The resulting report has
+its own scope and may be packed with the `dynamic` recipe in
+`checks19/replay_v22_bundle.py`. The optional `--candidate fixed --force-low`
+pair exercises the low-capability fixed-slot path. Serial frame retirement
+remains one fence per frame.
 
 ## Official API references checked 2026-11-01
 

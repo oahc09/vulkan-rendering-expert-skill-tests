@@ -1,0 +1,17 @@
+{
+  "skill_sha": "14b0c2a1d1c64ee9399210d96e1ea7d695c5605a",
+  "skill_tree": "4e9560806d476e6d57d64ef4a4146b4b53bd0b36",
+  "skill_version": "1.0.21",
+  "tests_baseline": "f03e117225677189689006efd295ec1dda37c995",
+  "plan_sha256": "b28086a1c1b5d390ad5826c10740fbced15a7e5d3efb5628922147d0a6fa955b",
+  "task_registry_sha256": "9d908797e07a77910e778f1ab8e513e949a0fcf4de83b3f12302946561506c55",
+  "release_status": "BLOCKED",
+  "package_file_limit": 200,
+  "package_files": 200,
+  "package_manifest_sha256": "5a223e2f50b88dc805185e5ae6ca42bfb950056ee725a5b0b48ade77eea02279",
+  "candidate_scope": "v1.0.22-r2-closeout",
+  "r2_plan_sha256": "7776d8a73d9a77b21e5fd77c851214b0d71ece018c06c9cc5188544a5472a95d",
+  "v22_task_registry_sha256": "226201dbf1171c663f75e5c05d389f5c98fac8f067d6aa9d6b2c29394e55ac36",
+  "evidence_index_sha256": "1841ba7017a5b00c807a62297eaae6a763e39e7b21ced509c490a7d41143279f",
+  "closeout_evidence_index_sha256": "cbede737f1947260e93d50d24f48d734f53e9e136b506c2604401d27b2543985"
+}

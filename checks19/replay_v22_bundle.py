@@ -12,7 +12,7 @@ import zipfile
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests/fixtures"
 SCHEMA = "v22-offline-evidence-v1"
-KINDS = ("diagnostic", "static", "reduction")
+KINDS = ("diagnostic", "static", "dynamic", "reduction")
 MAX_BYTES = 32_000_000
 
 
@@ -43,8 +43,10 @@ def json_file(root, name):
 
 def static_order(plan):
     order = plan["order"]
+    candidate = plan.get("candidate", "count")
+    require(candidate in ("count", "fixed"), "invalid measurement candidate")
     require(isinstance(order, list) and len(order) == 3 and
-            all(pair in (["cpu", "count"], ["count", "cpu"]) for pair in order),
+            all(pair in (["cpu", candidate], [candidate, "cpu"]) for pair in order),
             "invalid static attempt plan")
     return [(i, arm, f"round-{i}-{arm}") for i, pair in enumerate(order, 1) for arm in pair]
 
@@ -60,7 +62,7 @@ def files_for(kind, root):
                     files.add(path.as_posix())
         return files
     plan = json_file(root, "plan.json")
-    if kind == "static":
+    if kind in ("static", "dynamic"):
         files = {"plan.json", "attempts.jsonl", "report.json"}
         for _, _, name in static_order(plan):
             files.update((name + ".stdout", name + ".stderr"))
@@ -122,12 +124,21 @@ def replay_diagnostic(root):
     return result
 
 
-def replay_static(root):
+def replay_static(root, kind="static"):
     plan = json_file(root, "plan.json")
     reference = json_file(root, "report.json")
     plan_hash = sha((root / "plan.json").read_bytes())
-    require(plan["scope"] == "SERIALIZED_STATIC_OFFSCREEN" and reference["plan_sha256"] == plan_hash,
+    require(plan["scope"] == f"SERIALIZED_{kind.upper()}_OFFSCREEN" and reference["plan_sha256"] == plan_hash,
             "static scope or plan hash mismatch")
+    if kind == "dynamic":
+        require(plan.get("dynamic_updates") in ("sparse", "full") and plan.get("sample_identity") == "frame-pair-v2"
+                and plan.get("instances") in (1000, 10000, 100000) and type(plan.get("force_low")) is bool
+                and plan.get("candidate") in ("fixed", "count")
+                and (not plan["force_low"] or plan["candidate"] == "fixed"),
+                "invalid planned dynamic workload")
+    else:
+        require(not {"dynamic_updates", "force_low", "candidate"} & plan.keys(),
+                "dynamic selection is outside the static replay contract")
     journal = [json.loads(row) for row in (root / "attempts.jsonl").read_text(encoding="utf-8").splitlines()]
     order = static_order(plan)
     require(len(journal) == 2 * len(order) and len(reference["rounds"]) == 3,
@@ -163,7 +174,10 @@ def replay_static(root):
             require(recorded["exit_code"] == 0, f"successful attempt has nonzero exit: {name}")
             observed.update(model["inspect_output"](root / (name + ".stdout"), plan["device_uuid"],
                                                      arm, plan["frames"], run_id=ids.get(name),
-                                                     warmup_frames=plan["warmup_frames"]))
+                                                     warmup_frames=plan["warmup_frames"],
+                                                     dynamic_updates=plan.get("dynamic_updates"),
+                                                     instances=plan.get("instances"),
+                                                     force_low=plan.get("force_low", False)))
             keys = observed.keys()
             if not ids and "validation_enabled" not in recorded:
                 keys = keys - {"validation_enabled"}
@@ -172,7 +186,8 @@ def replay_static(root):
             identity = current if identity is None else identity
             require(current == identity, f"static execution scope changed: {name}")
         rounds[index - 1][arm] = observed
-    decision = model["comparison"](rounds, plan["minimum_p95_improvement_fraction"])
+    decision = model["comparison"](rounds, plan["minimum_p95_improvement_fraction"],
+                                   plan.get("candidate", "count"))
     require(decision["decision"] == reference["decision"]
             and decision.get("relative_p95_delta") == reference.get("relative_p95_delta"),
             "static adoption decision differs")
@@ -208,8 +223,8 @@ def replay(archive, expected_sha256):
         kind = unpack(archive, root)
         if kind == "diagnostic":
             result = replay_diagnostic(root)
-        elif kind == "static":
-            result = replay_static(root)
+        elif kind in ("static", "dynamic"):
+            result = replay_static(root, kind)
         else:
             model = runpy.run_path(str(FIXTURES / "compute_reduction_lab/verify.py"))
             result = model["verify"](root, reduction_binary(root))
