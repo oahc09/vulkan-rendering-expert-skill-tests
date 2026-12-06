@@ -14,10 +14,14 @@ PAIRS = {
     "current-v1.0.20": "coverage/v1.0.20/current-pair.json",
     "current-v1.0.21": "coverage/v1.0.21/current-pair.json",
     "v1.0.22-r2-a": "coverage/v1.0.22/r2-a-pair.json",
+    "v1.0.22-r2-04": "coverage/v1.0.22/r2-04-pair.json",
 }
 V21 = "current-v1.0.21"
 R2_A = "v1.0.22-r2-a"
-CANDIDATE_PAIRS = {"current-v1.0.20", V21, R2_A}
+R2_04 = "v1.0.22-r2-04"
+R2_PAIRS = {R2_A, R2_04}
+V21_FORMAT_PAIRS = {V21, *R2_PAIRS}
+CANDIDATE_PAIRS = {"current-v1.0.20", *V21_FORMAT_PAIRS}
 G0_SKILL = "acd49f98d1243d8ebac6e8194848194d47e470a5"
 G0_TESTS = "80a4f650ceebf182f9f83739e4cd76d1788b79fe"
 FROZEN_PLAN = "b28086a1c1b5d390ad5826c10740fbced15a7e5d3efb5628922147d0a6fa955b"
@@ -62,16 +66,16 @@ def validate_pair(pair, config):
         require(type(config["package_file_limit"]) is int and type(config["package_files"]) is int
                 and 0 < config["package_files"] <= config["package_file_limit"],
                 "invalid exact package size or budget")
-    if pair in {V21, R2_A}:
+    if pair in V21_FORMAT_PAIRS:
         require(config["skill_version"] == "1.0.21" and config["package_file_limit"] == 200,
                 "v1.0.21 requires its own version and 200-file budget")
         require(hex_pin(config["skill_tree"], 40) and hex_pin(config["tests_baseline"], 40),
                 "expected exact Skill tree and Tests base pins")
         require(config["plan_sha256"] == FROZEN_PLAN and config["task_registry_sha256"] == FROZEN_TASKS,
                 "v1.0.21 must retain the frozen inherited plan and task registry")
-    if pair == R2_A:
-        require(config["candidate_scope"] == R2_A and config["r2_plan_sha256"] == R2_PLAN,
-                "R2 A candidate scope or plan mismatch")
+    if pair in R2_PAIRS:
+        require(config["candidate_scope"] == pair and config["r2_plan_sha256"] == R2_PLAN,
+                "R2 candidate scope or plan mismatch")
         for key in R2_INPUTS:
             require(hex_pin(config[key], 64), f"missing R2 input pin: {key}")
     require(config["release_status"] == "BLOCKED", "pair is not a release seal")
@@ -94,7 +98,7 @@ def verify(skill, pair, config, *, emit=True):
     require(sha256(ROOT / "docs/v1.0.19-original-plan.md") == config["plan_sha256"], "inherited plan hash mismatch")
     version = "1.0.19" if pair == "historical-v1.0.19" else config["skill_version"]
     skill_doc = (skill / "SKILL.md").read_text(encoding="utf-8")
-    if pair in {V21, R2_A}:
+    if pair in V21_FORMAT_PAIRS:
         frontmatter = re.match(r"\A---\n(?P<yaml>[\s\S]*?)\n---\n", skill_doc)
         require(frontmatter is not None, "Skill is missing candidate frontmatter")
         skill_doc = frontmatter["yaml"] + "\n"
@@ -107,12 +111,12 @@ def verify(skill, pair, config, *, emit=True):
         require(sha256(ROOT / "coverage/v1.0.19/tasks.json") == config["task_registry_sha256"], "inherited task registry hash mismatch")
         tests_head = git(ROOT, "rev-parse", "HEAD")
         require(ancestor(ROOT, config["tests_baseline"], tests_head), "Tests HEAD does not descend from reviewed base")
-        if pair in {V21, R2_A}:
+        if pair in V21_FORMAT_PAIRS:
             clean_revision(skill, "Skill")
             clean_revision(ROOT, "Tests")
             require(ancestor(ROOT, G0_TESTS, config["tests_baseline"]) and ancestor(skill, G0_SKILL, actual),
                     "candidate pair does not descend from both reviewed G0 bases")
-        if pair == R2_A:
+        if pair in R2_PAIRS:
             for key, relative in R2_INPUTS.items():
                 require(sha256(ROOT / relative) == config[key], f"R2 input hash mismatch: {relative}")
         if emit:
@@ -140,8 +144,8 @@ def prepare_v21(skill, pair=V21):
                   tests_baseline=tests_before[0], plan_sha256=FROZEN_PLAN, task_registry_sha256=FROZEN_TASKS,
                   release_status="BLOCKED", package_file_limit=200, package_files=count,
                   package_manifest_sha256=hashlib.sha256(canonical).hexdigest())
-    if pair == R2_A:
-        config.update(candidate_scope=R2_A, r2_plan_sha256=R2_PLAN)
+    if pair in R2_PAIRS:
+        config.update(candidate_scope=pair, r2_plan_sha256=R2_PLAN)
         config.update({key: sha256(ROOT / relative) for key, relative in R2_INPUTS.items()})
     validate_pair(pair, config)
     verify(skill, pair, config, emit=False)

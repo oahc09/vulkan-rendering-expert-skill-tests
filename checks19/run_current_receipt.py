@@ -11,7 +11,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from check_pair import CANDIDATE_PAIRS, R2_A, R2_INPUTS, ROOT, git, load_pair
+from check_pair import CANDIDATE_PAIRS, R2_04, R2_INPUTS, R2_PAIRS, ROOT, git, load_pair
 
 PAIR = "current-v1.0.20"
 OFFLINE_MODE = "offline-candidate"
@@ -19,7 +19,7 @@ OFFLINE_DISABLED_PREFIXES = ("VULKAN_", "VK_")
 OFFLINE_DISABLED_KEYS = {"PYTEST_ADDOPTS", "PYTEST_PLUGINS"}
 OUTPUTS = {"pair-final.log",
     "pair.log", "skill-static.log", "skill-host.log", "skill-unittest.log",
-    "regression.log", "regression.xml", "package.json", "candidate.zip",
+    "regression.log", "regression.xml", "package.json", "candidate.zip", "navigation.json",
 }
 
 def digest(path):
@@ -109,7 +109,7 @@ def run(skill, tests_sha, out, pair=PAIR, mode=OFFLINE_MODE):
 
     try:
         config = load_pair(pair)
-        if pair == R2_A:
+        if pair in R2_PAIRS:
             receipt["r2_pins"] = {key: config[key] for key in ("r2_plan_sha256", *R2_INPUTS)}
         initial = receipt["initial_identity"] = {
             "tests": checkout_identity(ROOT), "skill": checkout_identity(skill),
@@ -126,6 +126,8 @@ def run(skill, tests_sha, out, pair=PAIR, mode=OFFLINE_MODE):
         launch("skill-static.log", ["node", "scripts/check-skill.mjs"], skill)
         launch("skill-host.log", [sys.executable, "scripts/host_contract.py"], skill)
         launch("skill-unittest.log", [sys.executable, "-m", "unittest", "discover", "-s", "scripts"], skill)
+        if pair == R2_04:
+            launch("navigation.json", [sys.executable, "checks19/verify_r2_navigation.py", str(skill)], ROOT)
         launch("regression.log", [sys.executable, "checks19/run_regression.py", *pair_args,
                                   "--junit", str(out / "regression.xml")], ROOT)
         receipt["junit"] = junit_counts(out / "regression.xml")
