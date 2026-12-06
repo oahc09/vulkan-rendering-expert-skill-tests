@@ -63,3 +63,20 @@ def test_v21_cannot_repin_inherited_plan_or_tasks(monkeypatch, tmp_path):
         path.write_text(json.dumps(config | {field: "e" * 64}), encoding="utf-8")
         with pytest.raises(ValueError, match="frozen inherited"):
             check_pair.load_pair(check_pair.V21)
+
+
+def test_r2_a_pin_retains_inherited_pair_and_requires_its_own_inputs():
+    sys.path.insert(0, str(ROOT / "checks19"))
+    try:
+        import check_pair
+    finally:
+        sys.path.pop(0)
+    legacy = check_pair.load_pair(check_pair.V21)
+    assert check_pair.PAIRS[check_pair.V21] != check_pair.PAIRS[check_pair.R2_A]
+    config = legacy | {"candidate_scope": check_pair.R2_A, "r2_plan_sha256": check_pair.R2_PLAN,
+                       "v22_task_registry_sha256": "a" * 64, "evidence_index_sha256": "b" * 64}
+    check_pair.validate_pair(check_pair.R2_A, config)
+    with pytest.raises(ValueError, match="scope or plan mismatch"):
+        check_pair.validate_pair(check_pair.R2_A, config | {"r2_plan_sha256": "0" * 64})
+    with pytest.raises(ValueError, match="missing R2 input pin"):
+        check_pair.validate_pair(check_pair.R2_A, config | {"evidence_index_sha256": "short"})

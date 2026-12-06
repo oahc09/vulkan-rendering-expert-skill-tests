@@ -13,13 +13,20 @@ PAIRS = {
     "postmerge16-v1.0.20": "coverage/v1.0.20/postmerge-pair.json",
     "current-v1.0.20": "coverage/v1.0.20/current-pair.json",
     "current-v1.0.21": "coverage/v1.0.21/current-pair.json",
+    "v1.0.22-r2-a": "coverage/v1.0.22/r2-a-pair.json",
 }
-CANDIDATE_PAIRS = {"current-v1.0.20", "current-v1.0.21"}
 V21 = "current-v1.0.21"
+R2_A = "v1.0.22-r2-a"
+CANDIDATE_PAIRS = {"current-v1.0.20", V21, R2_A}
 G0_SKILL = "acd49f98d1243d8ebac6e8194848194d47e470a5"
 G0_TESTS = "80a4f650ceebf182f9f83739e4cd76d1788b79fe"
 FROZEN_PLAN = "b28086a1c1b5d390ad5826c10740fbced15a7e5d3efb5628922147d0a6fa955b"
 FROZEN_TASKS = "9d908797e07a77910e778f1ab8e513e949a0fcf4de83b3f12302946561506c55"
+R2_PLAN = "7776d8a73d9a77b21e5fd77c851214b0d71ece018c06c9cc5188544a5472a95d"
+R2_INPUTS = {
+    "v22_task_registry_sha256": "coverage/v1.0.22/tasks.json",
+    "evidence_index_sha256": "coverage/v1.0.22/evidence-index-r2.json",
+}
 
 
 def require(condition, message):
@@ -55,13 +62,18 @@ def validate_pair(pair, config):
         require(type(config["package_file_limit"]) is int and type(config["package_files"]) is int
                 and 0 < config["package_files"] <= config["package_file_limit"],
                 "invalid exact package size or budget")
-    if pair == V21:
+    if pair in {V21, R2_A}:
         require(config["skill_version"] == "1.0.21" and config["package_file_limit"] == 200,
                 "v1.0.21 requires its own version and 200-file budget")
         require(hex_pin(config["skill_tree"], 40) and hex_pin(config["tests_baseline"], 40),
                 "expected exact Skill tree and Tests base pins")
         require(config["plan_sha256"] == FROZEN_PLAN and config["task_registry_sha256"] == FROZEN_TASKS,
                 "v1.0.21 must retain the frozen inherited plan and task registry")
+    if pair == R2_A:
+        require(config["candidate_scope"] == R2_A and config["r2_plan_sha256"] == R2_PLAN,
+                "R2 A candidate scope or plan mismatch")
+        for key in R2_INPUTS:
+            require(hex_pin(config[key], 64), f"missing R2 input pin: {key}")
     require(config["release_status"] == "BLOCKED", "pair is not a release seal")
 
 
@@ -82,7 +94,7 @@ def verify(skill, pair, config, *, emit=True):
     require(sha256(ROOT / "docs/v1.0.19-original-plan.md") == config["plan_sha256"], "inherited plan hash mismatch")
     version = "1.0.19" if pair == "historical-v1.0.19" else config["skill_version"]
     skill_doc = (skill / "SKILL.md").read_text(encoding="utf-8")
-    if pair == V21:
+    if pair in {V21, R2_A}:
         frontmatter = re.match(r"\A---\n(?P<yaml>[\s\S]*?)\n---\n", skill_doc)
         require(frontmatter is not None, "Skill is missing candidate frontmatter")
         skill_doc = frontmatter["yaml"] + "\n"
@@ -95,17 +107,20 @@ def verify(skill, pair, config, *, emit=True):
         require(sha256(ROOT / "coverage/v1.0.19/tasks.json") == config["task_registry_sha256"], "inherited task registry hash mismatch")
         tests_head = git(ROOT, "rev-parse", "HEAD")
         require(ancestor(ROOT, config["tests_baseline"], tests_head), "Tests HEAD does not descend from reviewed base")
-        if pair == V21:
+        if pair in {V21, R2_A}:
             clean_revision(skill, "Skill")
             clean_revision(ROOT, "Tests")
             require(ancestor(ROOT, G0_TESTS, config["tests_baseline"]) and ancestor(skill, G0_SKILL, actual),
                     "candidate pair does not descend from both reviewed G0 bases")
+        if pair == R2_A:
+            for key, relative in R2_INPUTS.items():
+                require(sha256(ROOT / relative) == config[key], f"R2 input hash mismatch: {relative}")
         if emit:
             print(f"Tests checkout {tests_head}; Skill checkout {actual}")
     if emit:
         print("PASS exact candidate identity; final acceptance remains BLOCKED")
 
-def prepare_v21(skill):
+def prepare_v21(skill, pair=V21):
     """Produce a reviewable pin from clean committed inputs and the official audit."""
     skill_before = clean_revision(skill, "Skill")
     tests_before = clean_revision(ROOT, "Tests")
@@ -125,8 +140,11 @@ def prepare_v21(skill):
                   tests_baseline=tests_before[0], plan_sha256=FROZEN_PLAN, task_registry_sha256=FROZEN_TASKS,
                   release_status="BLOCKED", package_file_limit=200, package_files=count,
                   package_manifest_sha256=hashlib.sha256(canonical).hexdigest())
-    validate_pair(V21, config)
-    verify(skill, V21, config, emit=False)
+    if pair == R2_A:
+        config.update(candidate_scope=R2_A, r2_plan_sha256=R2_PLAN)
+        config.update({key: sha256(ROOT / relative) for key, relative in R2_INPUTS.items()})
+    validate_pair(pair, config)
+    verify(skill, pair, config, emit=False)
     require(clean_revision(skill, "Skill") == skill_before and clean_revision(ROOT, "Tests") == tests_before,
             "candidate identity changed during audit")
     return config
@@ -137,13 +155,15 @@ def main():
     parser.add_argument("--skill", type=pathlib.Path)
     parser.add_argument("--resolve", action="store_true")
     parser.add_argument("--prepare-v21", action="store_true", help="print a clean candidate pin for review")
+    parser.add_argument("--prepare-r2-a", action="store_true", help="print the R2 A candidate pin")
     parser.add_argument("--pair", choices=PAIRS, default="historical-v1.0.19")
     args = parser.parse_args()
-    if args.prepare_v21:
-        if args.resolve or not args.skill or args.pair != V21:
-            parser.error("--prepare-v21 requires --skill and --pair current-v1.0.21")
+    if args.prepare_v21 or args.prepare_r2_a:
+        expected = R2_A if args.prepare_r2_a else V21
+        if args.resolve or not args.skill or args.pair != expected or (args.prepare_v21 and args.prepare_r2_a):
+            parser.error(f"preparation requires --skill and --pair {expected}")
         try:
-            print(json.dumps(prepare_v21(args.skill.resolve()), indent=2))
+            print(json.dumps(prepare_v21(args.skill.resolve(), expected), indent=2))
         except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"Pair preparation failed: {error}\n")
         return

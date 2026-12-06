@@ -11,7 +11,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from check_pair import CANDIDATE_PAIRS, ROOT, git, load_pair
+from check_pair import CANDIDATE_PAIRS, R2_A, R2_INPUTS, ROOT, git, load_pair
 
 PAIR = "current-v1.0.20"
 OFFLINE_MODE = "offline-candidate"
@@ -109,6 +109,8 @@ def run(skill, tests_sha, out, pair=PAIR, mode=OFFLINE_MODE):
 
     try:
         config = load_pair(pair)
+        if pair == R2_A:
+            receipt["r2_pins"] = {key: config[key] for key in ("r2_plan_sha256", *R2_INPUTS)}
         initial = receipt["initial_identity"] = {
             "tests": checkout_identity(ROOT), "skill": checkout_identity(skill),
         }

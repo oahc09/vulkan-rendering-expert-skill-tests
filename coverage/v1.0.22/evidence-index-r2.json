@@ -1,0 +1,329 @@
+{
+  "schema": "v22-evidence-index-r2-v1",
+  "snapshot_date": "2026-12-06",
+  "implementation_heads": {
+    "skill": {
+      "sha": "8a548bcbf5aeb5e3f76f4db50cb35e1b163daea9",
+      "tree": "8ed93f3974300a7567b8d3fd4f07319e51ff99a5"
+    },
+    "tests": {
+      "sha": "62f14262457a89187d8f89eec45c4c518b91eb60",
+      "tree": "66dd9dc92824ccd71b4640322106d680c5c3be23"
+    }
+  },
+  "working_tree_a_batch": "UNCOMMITTED_AT_SNAPSHOT",
+  "last_verified_pair": "current21-ci-47598143656",
+  "physical_android": "NOT_RUN",
+  "release_status": "BLOCKED",
+  "environment_boundary": "Unknown or unavailable fields are not inferred; local-only records require access to the author archive.",
+  "entries": [
+    {
+      "id": "bootstrap-local",
+      "task_ids": [
+        "V22-00",
+        "V22-01",
+        "V22-02",
+        "V22-03",
+        "V22-04",
+        "V22-05",
+        "V22-06",
+        "V22-07",
+        "V22-08",
+        "V22-09",
+        "V22-11",
+        "V22-19"
+      ],
+      "identity": {
+        "tests_sha": "7e80147fea92cb0d652a38aeda35171f2d83030a",
+        "skill_sha": "9b7a69ffd25ae162bf6c0a443e3898986fdd145f",
+        "source_identity": "Receipt SHA fields may bind a base checkout with local deltas; source fingerprints stay in the receipt."
+      },
+      "archive": {
+        "kind": "local",
+        "access": "LOCAL_ONLY",
+        "fresh_checkout": "NOT_INCLUDED",
+        "expiration": "NOT_TRACKED"
+      },
+      "receipt": {
+        "path": "reports/v22-m0-m1/receipt.json",
+        "sha256": "37a8036161b646214fb3ec5e29374a8523729beb88b0faacc1cedfa88f252172",
+        "attachment_field": "evidence_sha256",
+        "attachment_count": 25
+      },
+      "profile_refs": [
+        "reports/v22-m0-m1/vulkaninfo.txt",
+        "reports/v22-m0-m1/upstream-delta.json",
+        "reports/v22-m0-m1/final-integration/verified-matrix/manifest.json"
+      ],
+      "replay_entry": null,
+      "evidence_scope": "M0 baseline, independent knowledge/registry and software diagnostic scopes",
+      "integrity": "VERIFIED_LOCAL_HASHES",
+      "authenticity": "AUTHOR_RUN_OR_ARCHIVED_RECORD",
+      "reproduction_this_round": "NOT_RUN"
+    },
+    {
+      "id": "desktop-ab-local",
+      "task_ids": [
+        "V22-04",
+        "V22-08",
+        "V22-10",
+        "V22-11",
+        "V22-12",
+        "V22-15",
+        "V22-17"
+      ],
+      "identity": {
+        "tests_sha": null,
+        "skill_sha": null,
+        "source_identity": "Receipt SHA fields may bind a base checkout with local deltas; source fingerprints stay in the receipt."
+      },
+      "archive": {
+        "kind": "local",
+        "access": "LOCAL_ONLY",
+        "fresh_checkout": "NOT_INCLUDED",
+        "expiration": "NOT_TRACKED"
+      },
+      "receipt": {
+        "path": "reports/v22-target-acceptance/receipt.json",
+        "sha256": "139a46b2982822a5440eac1c3d986724552f167e9af7ec5bcd5687471fdc3ee3",
+        "attachment_field": "evidence_sha256",
+        "attachment_count": 33
+      },
+      "profile_refs": [
+        "reports/v22-target-acceptance/vulkaninfo.txt",
+        "reports/v22-target-acceptance/rtx5060-static-paired/plan.json",
+        "reports/v22-target-acceptance/intel-static-paired/plan.json",
+        "reports/v22-target-acceptance/validation-layer.sha256.json"
+      ],
+      "replay_entry": null,
+      "evidence_scope": "RTX 5060 and Intel static offscreen only",
+      "integrity": "VERIFIED_LOCAL_HASHES",
+      "authenticity": "AUTHOR_RUN_OR_ARCHIVED_RECORD",
+      "reproduction_this_round": "NOT_RUN"
+    },
+    {
+      "id": "desktop-replay-local",
+      "task_ids": [
+        "V22-09",
+        "V22-18"
+      ],
+      "identity": {
+        "tests_sha": "91b98883d8d980eb8ebd8f22c5f9fef860ec1519",
+        "skill_sha": null,
+        "source_identity": "Receipt SHA fields may bind a base checkout with local deltas; source fingerprints stay in the receipt."
+      },
+      "archive": {
+        "kind": "local",
+        "access": "LOCAL_ONLY",
+        "fresh_checkout": "NOT_INCLUDED",
+        "expiration": "NOT_TRACKED"
+      },
+      "receipt": {
+        "path": "reports/v22-independent-acceptance/receipt.json",
+        "sha256": "cbd5d38d848114921365d589f9c1767b014dcdab43bdb5b1383237d1034e0051",
+        "attachment_field": "evidence_sha256",
+        "attachment_count": 9
+      },
+      "profile_refs": [
+        "reports/v22-independent-acceptance/desktop-environment-change.json"
+      ],
+      "replay_entry": "python reports/v22-independent-acceptance/replay_archived_ab.py",
+      "evidence_scope": "Local Host revalidation and archived desktop A/B replay",
+      "integrity": "VERIFIED_LOCAL_HASHES",
+      "authenticity": "AUTHOR_RUN_OR_ARCHIVED_RECORD",
+      "reproduction_this_round": "NOT_RUN"
+    },
+    {
+      "id": "reduction-local",
+      "task_ids": [
+        "V22-14",
+        "V22-15"
+      ],
+      "identity": {
+        "tests_sha": "33378e761fe431448b00d78803e33627c95949fb",
+        "skill_sha": null,
+        "source_identity": "Receipt SHA fields may bind a base checkout with local deltas; source fingerprints stay in the receipt."
+      },
+      "archive": {
+        "kind": "local",
+        "access": "LOCAL_ONLY",
+        "fresh_checkout": "NOT_INCLUDED",
+        "expiration": "NOT_TRACKED"
+      },
+      "receipt": {
+        "path": "reports/v22-compute-reduction/receipt.json",
+        "sha256": "8b1cccb469f6584f7fb25e7b34a048c55c4a165b7c5c458f3ae5f5caa3e4a036",
+        "attachment_field": "evidence_sha256",
+        "attachment_count": 42
+      },
+      "profile_refs": [
+        "reports/v22-compute-reduction/final-02/plan.json",
+        "reports/v22-compute-reduction/final-02/glslang-version.txt",
+        "reports/v22-compute-reduction/final-02/build.cmd"
+      ],
+      "replay_entry": "python tests/fixtures/compute_reduction_lab/verify.py reports/v22-compute-reduction/final-02",
+      "evidence_scope": "Desktop exact integer reduction and queue timestamp intervals",
+      "integrity": "VERIFIED_LOCAL_HASHES",
+      "authenticity": "AUTHOR_RUN_OR_ARCHIVED_RECORD",
+      "reproduction_this_round": "NOT_RUN"
+    },
+    {
+      "id": "reduction-committed-local",
+      "task_ids": [],
+      "identity": {
+        "tests_sha": "c851d3408cde05821f290febe9f8f882af0b3d27",
+        "skill_sha": "9b7a69ffd25ae162bf6c0a443e3898986fdd145f",
+        "source_identity": "Receipt SHA fields may bind a base checkout with local deltas; source fingerprints stay in the receipt."
+      },
+      "archive": {
+        "kind": "local",
+        "access": "LOCAL_ONLY",
+        "fresh_checkout": "NOT_INCLUDED",
+        "expiration": "NOT_TRACKED"
+      },
+      "receipt": {
+        "path": "reports/v22-compute-reduction/commit-c851d34/verification.json",
+        "sha256": "b01ee359c4ee0e1e6b259bd052eedd617fd3ae69fe70187af1d64ac1f88d273f",
+        "attachment_field": null,
+        "attachment_count": 0
+      },
+      "profile_refs": [
+        "reports/v22-compute-reduction/commit-c851d34/plan.json",
+        "reports/v22-compute-reduction/commit-c851d34/recomputed.json"
+      ],
+      "replay_entry": "python tests/fixtures/compute_reduction_lab/verify.py reports/v22-compute-reduction/commit-c851d34",
+      "evidence_scope": "Desktop reduction verification bound to committed Tests source",
+      "integrity": "VERIFIED_LOCAL_HASHES",
+      "authenticity": "AUTHOR_RUN_OR_ARCHIVED_RECORD",
+      "reproduction_this_round": "NOT_RUN"
+    },
+    {
+      "id": "android-commit-local",
+      "task_ids": [
+        "V22-16"
+      ],
+      "identity": {
+        "tests_sha": "91b98883d8d980eb8ebd8f22c5f9fef860ec1519",
+        "skill_sha": "9b7a69ffd25ae162bf6c0a443e3898986fdd145f",
+        "source_identity": "Receipt SHA fields may bind a base checkout with local deltas; source fingerprints stay in the receipt."
+      },
+      "archive": {
+        "kind": "local",
+        "access": "LOCAL_ONLY",
+        "fresh_checkout": "NOT_INCLUDED",
+        "expiration": "NOT_TRACKED"
+      },
+      "receipt": {
+        "path": "reports/v22-android-emulator/commit-91b9888/verification.json",
+        "sha256": "741b320a318296bfab390c4928569005b89c8f008c337fd5ebffea46d276f72d",
+        "attachment_field": null,
+        "attachment_count": 0
+      },
+      "profile_refs": [
+        "reports/v22-android-emulator/commit-91b9888/build.log",
+        "reports/v22-android-emulator/commit-91b9888/tests-sha.txt"
+      ],
+      "replay_entry": null,
+      "evidence_scope": "Committed APK build and x86_64 emulator offscreen studies",
+      "integrity": "VERIFIED_LOCAL_HASHES",
+      "authenticity": "AUTHOR_RUN_OR_ARCHIVED_RECORD",
+      "reproduction_this_round": "NOT_RUN"
+    },
+    {
+      "id": "emulator-qa-local",
+      "task_ids": [
+        "V22-16"
+      ],
+      "identity": {
+        "tests_sha": "91b98883d8d980eb8ebd8f22c5f9fef860ec1519",
+        "skill_sha": "9b7a69ffd25ae162bf6c0a443e3898986fdd145f",
+        "source_identity": "Receipt SHA fields may bind a base checkout with local deltas; source fingerprints stay in the receipt."
+      },
+      "archive": {
+        "kind": "local",
+        "access": "LOCAL_ONLY",
+        "fresh_checkout": "NOT_INCLUDED",
+        "expiration": "NOT_TRACKED"
+      },
+      "receipt": {
+        "path": "reports/v22-android-emulator/commit-91b9888/emulator-qa/receipt.json",
+        "sha256": "b506c23ea66140e69ffaf98687ff9ff008edfa707e3ee5ba486ecf76b9cabd95",
+        "attachment_field": "sha256",
+        "attachment_count": 49
+      },
+      "profile_refs": [
+        "reports/v22-android-emulator/commit-91b9888/emulator-qa/emulator-fingerprint.txt",
+        "reports/v22-android-emulator/commit-91b9888/emulator-qa/emulator-abis.txt"
+      ],
+      "replay_entry": null,
+      "evidence_scope": "Cold launch, resume, rotate, offscreen and surface lifecycle",
+      "integrity": "VERIFIED_LOCAL_HASHES",
+      "authenticity": "AUTHOR_RUN_OR_ARCHIVED_RECORD",
+      "reproduction_this_round": "NOT_RUN"
+    },
+    {
+      "id": "revalidation-ci-local",
+      "task_ids": [
+        "V22-18"
+      ],
+      "identity": {
+        "tests_sha": "33378e761fe431448b00d78803e33627c95949fb",
+        "skill_sha": "9b7a69ffd25ae162bf6c0a443e3898986fdd145f",
+        "source_identity": "Receipt SHA fields may bind a base checkout with local deltas; source fingerprints stay in the receipt."
+      },
+      "archive": {
+        "kind": "local",
+        "access": "LOCAL_ONLY",
+        "fresh_checkout": "NOT_INCLUDED",
+        "expiration": "NOT_TRACKED"
+      },
+      "receipt": {
+        "path": "reports/v22-independent-acceptance/ci-47509917418-attempt-1/evidence/receipt.json",
+        "sha256": "0aa571e90cb3791e6a1caed710a73d12f25963b143a478f507a525dfc504da2f",
+        "attachment_field": "sha256",
+        "attachment_count": 9
+      },
+      "profile_refs": [],
+      "replay_entry": null,
+      "evidence_scope": "Existing v1.0.21 offline candidate including V22-18 Host cases",
+      "integrity": "VERIFIED_LOCAL_HASHES",
+      "authenticity": "GITHUB_ACTIONS_RECEIPT",
+      "reproduction_this_round": "NOT_RUN"
+    },
+    {
+      "id": "current21-ci-47598143656",
+      "task_ids": [],
+      "evidence_scope": "Existing v1.0.21 offline candidate, not the v22 implementation pair",
+      "identity": {
+        "tests_sha": "62f14262457a89187d8f89eec45c4c518b91eb60",
+        "tests_tree": "66dd9dc92824ccd71b4640322106d680c5c3be23",
+        "skill_sha": "9b7a69ffd25ae162bf6c0a443e3898986fdd145f",
+        "skill_tree": "cbbaf9ffa8fb7dced5b88de5a9b1366690874e4d"
+      },
+      "archive": {
+        "kind": "github_actions",
+        "access": "AVAILABLE_AT_SNAPSHOT",
+        "artifact_id": 15966090926,
+        "run_id": 47598143656,
+        "url": "https://github.com/oahc09/vulkan-rendering-expert-skill-tests/actions/runs/47598143656/artifacts/15966090926",
+        "expires_at": "2027-03-06T02:25:28Z",
+        "sha256": "c4f18eab386ee890bb73955df81357cd44eb3dcc3bab4fd91e240a2f2178ce18"
+      },
+      "receipt": {
+        "path": "receipt.json",
+        "sha256": "d1d2bbe5a10f1121028221ecb9d297cbe57f9c9bf0ff2f704a86a0eef387705d",
+        "attachment_field": "sha256",
+        "attachment_count": 9
+      },
+      "environment": {
+        "runner": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.43",
+        "python": "3.13.18",
+        "gpu": "NOT_RUN"
+      },
+      "replay_entry": "python checks19/verify_v22_evidence_index.py coverage/v1.0.22/evidence-index-r2.json --id current21-ci-47598143656 --archive <downloaded-zip>",
+      "integrity": "VERIFIED_ARCHIVE_AND_PAYLOADS",
+      "authenticity": "GITHUB_ACTIONS_RECEIPT",
+      "reproduction_this_round": "NOT_RUN"
+    }
+  ]
+}
