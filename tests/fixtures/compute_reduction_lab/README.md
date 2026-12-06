@@ -1,21 +1,25 @@
 # V22-14 integer workgroup reduction
 
-This desktop probe reuses the Engine Scale Lab Vulkan context, descriptor
-layouts, mapped buffers, command submission and fence retirement. It uses one
-SPIR-V module and specializes constant 0 to choose either 32 or 64 local
-invocations. Input length, segment size (128), shared array size, input
+This desktop probe shares Vulkan context ownership, queue selection, submission
+and fence retirement with the Engine Scale Lab. Its independent compute
+initializer creates two storage buffers, a descriptor set and compute
+pipelines. It needs only one SPIR-V module and specializes constant 0 to choose
+either 32 or 64 local invocations. Input length, segment size (128), shared array size, input
 distribution and expected integer results remain fixed. No subgroup operations
 are used. The probe records the device-reported subgroup size, stages and
 operations separately from the workgroup width.
 
-Prepare the six ordinary Engine Scale Lab SPIR-V binaries as documented in
-that fixture, in a fresh shader directory. Compile this additional shader with
-`glslangValidator -V --target-env vulkan1.2 -I<engine-scale-shader-dir> reduce.comp -o <shader-dir>/reduce.comp.spv`.
+Prepare a fresh shader directory containing only `reduce.comp.spv`. Compile it with
+`glslangValidator -V --target-env vulkan1.2 reduce.comp -o <shader-dir>/reduce.comp.spv`.
 Validate with `spirv-val --target-env vulkan1.2` and keep the disassembly.
-Build `probe.cpp` with the same C++17/Vulkan headers and loader as the
-Engine Scale Lab. Run `reduce <shader-dir> <device-uuid> check` and
+Build `probe.cpp` with C++17, Vulkan headers and the platform loader. Build
+`queue_policy_probe.cpp` separately as a host-only control for compute-capable
+queue selection. The reduction prefers a dedicated compute queue and can
+dispatch on a graphics-capable queue when it also supports compute. Run
+`reduce <shader-dir> <device-uuid> check` and
 `reduce <shader-dir> <device-uuid> wrong-reference` with the validation layer.
-The latter deliberately changes the CPU expected value and must fail.
+The latter deliberately changes the CPU expected value and must fail. Running
+`check` against an empty shader directory must also fail.
 Run `reduce <shader-dir> <device-uuid> timing` separately with the validation
 layer inactive. Archive stdout, stderr and the exit code per attempt.
 

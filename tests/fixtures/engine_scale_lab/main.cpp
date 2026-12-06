@@ -20,25 +20,6 @@
 #include "visibility_contract.h"
 #include "vulkan_context.h"
 
-std::string hexDeviceUUID(const uint8_t (&bytes)[VK_UUID_SIZE]) {
-  const char hex[] = "0123456789abcdef";
-  std::string result;
-  result.reserve(2 * VK_UUID_SIZE);
-  for (uint8_t byte : bytes) {
-    result += hex[byte >> 4];
-    result += hex[byte & 15];
-  }
-  return result;
-}
-// Runtime errors can leave Vulkan output parameters poisoned. Commit ownership
-// only after a successful call and before running an optional failpoint.
-#define VK_OWN(owner, label, fn, ...)                                           \
-  do {                                                                         \
-    decltype(owner) created{};                                                 \
-    VK(fn(__VA_ARGS__, &created));                                             \
-    owner = created;                                                           \
-    acquired(label);                                                           \
-  } while (0)
 struct Object {
   float sphere[4];
   uint32_t meta[4];
@@ -81,7 +62,7 @@ struct Vulkan : VulkanContext {
   PFN_vkCmdDrawIndirectCount drawIndirectCount{};
   VkPhysicalDeviceProperties properties{};
   VkPhysicalDeviceMemoryProperties mem{};
-  bool firstInstance{}, mdi{}, countEnabled{}, validation{};
+  bool firstInstance{}, mdi{}, countEnabled{};
   VkDescriptorSetLayout setLayout{};
   VkPipelineLayout layout{};
   VkDescriptorPool descriptors{};
@@ -116,79 +97,9 @@ struct Vulkan : VulkanContext {
 
   void initialize(bool forceLow, const std::string &requestedUUID,
                   std::vector<const char *> instanceExtensions) {
-    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName = "Engine Scale Lab";
-    app.apiVersion = VK_API_VERSION_1_2;
-    VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
-    info.pApplicationInfo = &app;
-    uint32_t layerCount = 0;
-    VK(vkEnumerateInstanceLayerProperties(&layerCount, nullptr));
-    std::vector<VkLayerProperties> layers(layerCount);
-    VK(vkEnumerateInstanceLayerProperties(&layerCount, layers.data()));
-    validation = std::any_of(layers.begin(), layers.end(), [](auto &l) {
-      return std::string(l.layerName) == "VK_LAYER_KHRONOS_validation";
-    });
-    const char *layer = "VK_LAYER_KHRONOS_validation";
-    const char *ext = "VK_EXT_debug_utils";
-    VkDebugUtilsMessengerCreateInfoEXT di{
-        VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
-    di.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT |
-                         VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
-    di.messageType = 7;
-    di.pfnUserCallback = debug;
-    if (validation) {
-      info.enabledLayerCount = 1;
-      info.ppEnabledLayerNames = &layer;
-      instanceExtensions.push_back(ext);
-      info.pNext = &di;
-    }
-    info.enabledExtensionCount = uint32_t(instanceExtensions.size());
-    info.ppEnabledExtensionNames = instanceExtensions.data();
-    VK_OWN(instance, "instance", vkCreateInstance, &info, nullptr);
-    if (validation) {
-      auto fn = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
-          instance, "vkCreateDebugUtilsMessengerEXT");
-      VK_OWN(messenger, "debug_messenger", fn, instance, &di, nullptr);
-    }
-    uint32_t devices = 0;
-    VK(vkEnumeratePhysicalDevices(instance, &devices, nullptr));
-    if (!devices)
-      throw std::runtime_error("BLOCKED: no Vulkan device");
-    std::vector<VkPhysicalDevice> list(devices);
-    VK(vkEnumeratePhysicalDevices(instance, &devices, list.data()));
-    if (!requestedUUID.empty()) {
-      std::vector<VkPhysicalDevice> matches;
-      for (auto pd : list) {
-        VkPhysicalDeviceIDProperties id{
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
-        VkPhysicalDeviceProperties2 queried{
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
-        queried.pNext = &id;
-        vkGetPhysicalDeviceProperties2(pd, &queried);
-        if (hexDeviceUUID(id.deviceUUID) == requestedUUID)
-          matches.push_back(pd);
-      }
-      if (matches.size() != 1)
-        throw std::runtime_error("BLOCKED: requested device UUID is absent or ambiguous");
-      list = std::move(matches);
-    }
-    for (auto pd : list) {
-      uint32_t num = 0;
-      vkGetPhysicalDeviceQueueFamilyProperties(pd, &num, nullptr);
-      std::vector<VkQueueFamilyProperties> qs(num);
-      vkGetPhysicalDeviceQueueFamilyProperties(pd, &num, qs.data());
-      for (uint32_t i = 0; i < num; i++)
-        if ((qs[i].queueFlags & 3) == 3) {
-          physical = pd;
-          family = i;
-          timestampBits = qs[i].timestampValidBits;
-          break;
-        }
-      if (physical)
-        break;
-    }
-    if (!physical)
-      throw std::runtime_error("BLOCKED: no graphics+compute queue");
+    createInstance("Engine Scale Lab", std::move(instanceExtensions), debug);
+    selectDevice(requestedUUID, VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
+    timestampBits = queueProperties.timestampValidBits;
     vkGetPhysicalDeviceProperties(physical, &properties);
     vkGetPhysicalDeviceMemoryProperties(physical, &mem);
     timestamps =
@@ -219,21 +130,10 @@ struct Vulkan : VulkanContext {
     VkPhysicalDeviceVulkan12Features enabled12{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     enabled12.drawIndirectCount = countEnabled;
-    float priority = 1;
-    VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-    qi.queueFamilyIndex = family;
-    qi.queueCount = 1;
-    qi.pQueuePriorities = &priority;
-    VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-    dc.pNext = &enabled12;
-    dc.pEnabledFeatures = &enabled;
-    dc.queueCreateInfoCount = 1;
-    dc.pQueueCreateInfos = &qi;
-    VK_OWN(device, "device", vkCreateDevice, physical, &dc, nullptr);
+    createDevice(&enabled, &enabled12);
     if (countEnabled)
       drawIndirectCount = reinterpret_cast<PFN_vkCmdDrawIndirectCount>(
           vkGetDeviceProcAddr(device, "vkCmdDrawIndirectCount"));
-    vkGetDeviceQueue(device, family, 0, &queue);
     if (properties.limits.maxPerStageDescriptorStorageBuffers < 7 ||
         properties.limits.maxDescriptorSetStorageBuffers < 7 ||
         properties.limits.maxPerStageResources < 8 ||
@@ -243,18 +143,7 @@ struct Vulkan : VulkanContext {
     if ((n + 63) / 64 > properties.limits.maxComputeWorkGroupCount[0] ||
         64 > properties.limits.maxComputeWorkGroupInvocations)
       throw std::runtime_error("Scale exceeds compute limits");
-    VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-    pc.queueFamilyIndex = family;
-    pc.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    VK_OWN(pool, "command_pool", vkCreateCommandPool, device, &pc, nullptr);
-    VkCommandBufferAllocateInfo ca{
-        VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    ca.commandPool = pool;
-    ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    ca.commandBufferCount = 1;
-    VK(vkAllocateCommandBuffers(device, &ca, &cb));
-    VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    VK_OWN(fence, "fence", vkCreateFence, device, &fc, nullptr);
+    createSubmissionObjects();
     uint32_t w = width, h = height;
     uint64_t pixels = uint64_t(w) * h;
     while (w > 1 || h > 1) {

@@ -20,6 +20,12 @@ def verify(root, binary_name='reduce.exe'):
     plan = json.loads(plan_path.read_text(encoding='utf-8-sig'))
     require(plan['scope'] == 'V22_14_DESKTOP_INTEGER_REDUCTION' and plan['workgroups'] == [32, 64]
             and plan['segment'] == 128, 'invalid probe scope')
+    execution_path = plan.get('execution_path', 'legacy-graphics-context')
+    require(execution_path in ('legacy-graphics-context', 'compute-only'), 'unknown reduction execution path')
+    if execution_path == 'compute-only':
+        require(plan['shader_inventory'] == ['reduce.comp.spv'] and
+                sorted(p.name for p in (root / 'shaders').glob('*.spv')) == plan['shader_inventory'],
+                'unexpected compute-only shader inventory')
     require(binary_name in ('reduce', 'reduce.exe'), 'invalid archived reduction binary name')
     require(sha(root / binary_name) == plan['binary_sha256'] and
             sha(root / 'shaders/reduce.comp.spv') == plan['shader_sha256'], 'artifact changed')
@@ -43,6 +49,11 @@ def verify(root, binary_name='reduce.exe'):
             require(identity['device_uuid'] == target['uuid'] and
                     device['validation'] == (1 if mode == 'check' else 0) and
                     subgroup['subgroup_used'] is False, f'{name}: wrong execution identity')
+            if execution_path == 'compute-only':
+                require(identity['execution_path'] == 'compute-only' and
+                        type(identity['queue_flags']) is int and identity['queue_flags'] & 2 and
+                        identity['queue_has_graphics'] is bool(identity['queue_flags'] & 1) and
+                        identity['storage_bindings'] == 2, f'{name}: invalid compute-only capability')
             require(capture[-1] == {'status': 'PASS', 'mode': mode}, f'{name}: incomplete {mode}')
             return identity, subgroup, [row for row in capture if 'workgroup' in row]
 
@@ -97,6 +108,9 @@ def verify(root, binary_name='reduce.exe'):
                          'timestamp_valid_bits': identity['timestamp_valid_bits'], 'clock_period_ns': identity['timestamp_period_ns'],
                          'timed_dispatch_pairs': len(observations) // 2 - len(plan['round_order']) * plan['warmup_per_arm'],
                          'timings': timings}
+        if execution_path == 'compute-only':
+            results[name].update(execution_path=execution_path, queue_flags=identity['queue_flags'],
+                                 queue_has_graphics=identity['queue_has_graphics'])
     return {'status': 'PASS_DESKTOP_WORKGROUP_COMPARISON', 'plan_sha256': sha(plan_path),
             'scope': 'EXACT_INTEGER_AND_MODULO_QUEUE_TIMESTAMPS', 'targets': results,
             'physical_android': 'NOT_RUN', 'release_status': 'BLOCKED'}

@@ -1,8 +1,8 @@
 #version 450
-#extension GL_GOOGLE_include_directive : require
-#include "common.glsl"
-
 layout(local_size_x_id = 0) in;
+layout(push_constant) uniform InputCount { uint n; } p;
+layout(set = 0, binding = 0, std430) readonly buffer Input { uint values[]; } source;
+layout(set = 0, binding = 1, std430) writeonly buffer Output { uint values[]; } result;
 shared uint partial[64];
 
 void main() {
@@ -11,7 +11,7 @@ void main() {
     uint first = segment * 128u;
     uint sum = 0u;
     for (uint index = first + lane; index < min(first + 128u, p.n); index += gl_WorkGroupSize.x)
-        sum += source[index].meta.x;
+        sum += source.values[index];
     partial[lane] = sum;
     barrier();
     for (uint stride = gl_WorkGroupSize.x / 2u; stride > 0u; stride /= 2u) {
@@ -20,5 +20,5 @@ void main() {
         barrier();
     }
     if (lane == 0u)
-        obj[segment].meta.x = partial[0];
+        result.values[segment] = partial[0];
 }
