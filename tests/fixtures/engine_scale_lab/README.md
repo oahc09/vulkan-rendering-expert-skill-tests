@@ -147,6 +147,30 @@ its own scope and may be packed with the `dynamic` recipe in
 pair exercises the low-capability fixed-slot path. Serial frame retirement
 remains one fence per frame.
 
+For bounded offscreen overlap, use `run_frame_ring.py` with
+`--comparison overlap` (CPU with one versus three slots) or
+`--comparison candidate` (CPU versus Count with three slots each).
+Select `--updates sparse` or `--updates full` and provide the Vulkan device UUID
+and matching NVIDIA thermal selector. Each arm runs in a fresh process.
+The plan, journal, raw samples and report can be archived with the
+`frame_ring` recipe.
+
+The ring reuses the graphics and compute pipelines on a single queue. A slot
+owns its command buffer, fence, descriptor sets, mutable buffers, images and
+timestamp query pool. Slot reuse follows its fence and query read. Calibration
+compares both scene states to the existing CPU path, and a final image is
+checked after timing for every used slot. The Vulkan validation runs are
+separate from performance runs.
+
+The primary metric is host phase elapsed time per sampled frame, including
+ring waits, query retirement, and the final drain. Submit-to-observed-fence
+timing measures when the host observed completion. A previous fence still
+unsignaled after a subsequent submission demonstrates overlap with host work.
+Same-queue GPU intervals are reported separately. Vulkan allocation bytes
+cover the lab's known buffer and image allocations. Driver residency, external
+memory traffic, production scene-update costs, presentation and steady-state
+thermal behavior require their own evidence.
+
 ## Official API references checked 2026-11-01
 
 - [Indirect Count](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDrawIndirectCount.html)

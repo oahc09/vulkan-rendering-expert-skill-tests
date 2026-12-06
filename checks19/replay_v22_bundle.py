@@ -12,7 +12,7 @@ import zipfile
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests/fixtures"
 SCHEMA = "v22-offline-evidence-v1"
-KINDS = ("diagnostic", "static", "dynamic", "reduction")
+KINDS = ("diagnostic", "static", "dynamic", "frame_ring", "reduction")
 MAX_BYTES = 32_000_000
 
 
@@ -51,6 +51,15 @@ def static_order(plan):
     return [(i, arm, f"round-{i}-{arm}") for i, pair in enumerate(order, 1) for arm in pair]
 
 
+def ring_model():
+    fixture = FIXTURES / "engine_scale_lab"
+    sys.path.insert(0, str(fixture))
+    try:
+        return runpy.run_path(str(fixture / "run_frame_ring.py"))
+    finally:
+        sys.path.pop(0)
+
+
 def files_for(kind, root):
     if kind == "diagnostic":
         plan = json_file(root, "run-plan-v22.json")
@@ -62,9 +71,10 @@ def files_for(kind, root):
                     files.add(path.as_posix())
         return files
     plan = json_file(root, "plan.json")
-    if kind in ("static", "dynamic"):
+    if kind in ("static", "dynamic", "frame_ring"):
         files = {"plan.json", "attempts.jsonl", "report.json"}
-        for _, _, name in static_order(plan):
+        order = ring_model()["trials"](plan) if kind == "frame_ring" else static_order(plan)
+        for _, _, name in order:
             files.update((name + ".stdout", name + ".stderr"))
         return files
     files = {"plan.json", "reduce.spvasm", "shaders/reduce.comp.spv", reduction_binary(root)}
@@ -225,6 +235,8 @@ def replay(archive, expected_sha256):
             result = replay_diagnostic(root)
         elif kind in ("static", "dynamic"):
             result = replay_static(root, kind)
+        elif kind == "frame_ring":
+            result = ring_model()["replay_ring"](root)
         else:
             model = runpy.run_path(str(FIXTURES / "compute_reduction_lab/verify.py"))
             result = model["verify"](root, reduction_binary(root))

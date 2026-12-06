@@ -46,6 +46,16 @@ struct Image {
   VkDeviceMemory memory{};
   VkImageView view{};
 };
+struct FrameStorage {
+  VkCommandBuffer command{};
+  VkFence fence{};
+  VkDescriptorPool descriptors{};
+  VkDescriptorSet set{}, swapSet{};
+  VkFramebuffer framebuffer{};
+  Image color, depth;
+  std::vector<Buffer> buffers;
+  VkQueryPool queries{};
+};
 static uint32_t validationErrors = 0;
 static std::string artifactDirectory;
 static uint32_t artifactSequence = 0;
@@ -82,6 +92,9 @@ struct Vulkan : VulkanContext {
   uint32_t timestampBits = 0;
   uint32_t width = 65, height = 49, levels = 1, n;
   uint64_t allocated = 0;
+  uint64_t pyramidPixels = 0;
+  std::vector<FrameStorage> parkedFrames;
+  uint32_t activeFrame = 0;
   std::string shaders;
   Vulkan(uint32_t size, std::string shaderDir, bool forceLow,
          const std::string &requestedUUID = {},
@@ -145,45 +158,14 @@ struct Vulkan : VulkanContext {
       throw std::runtime_error("Scale exceeds compute limits");
     createSubmissionObjects();
     uint32_t w = width, h = height;
-    uint64_t pixels = uint64_t(w) * h;
+    pyramidPixels = uint64_t(w) * h;
     while (w > 1 || h > 1) {
       w = (w + 1) / 2;
       h = (h + 1) / 2;
-      pixels += uint64_t(w) * h;
+      pyramidPixels += uint64_t(w) * h;
       levels++;
     }
-    // Explicit allocation capacities, guarded extra command/id slots catch OOB
-    // writes.
-    buffers.reserve(9);
-    buffers.push_back(buffer(uint64_t(n) * sizeof(Object),
-                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
-    buffers.push_back(buffer(uint64_t(n) * sizeof(Object),
-                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
-    buffers.push_back(
-        buffer(uint64_t(n + 2) * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                         VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
-                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT));
-    buffers.push_back(buffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
-                                     VK_BUFFER_USAGE_TRANSFER_DST_BIT));
-    buffers.push_back(
-        buffer(uint64_t(n + 1) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
-    buffers.push_back(buffer(pixels * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
-    buffers.push_back(buffer(
-        uint64_t(n) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)); // lods, binding7
-    buffers.push_back(buffer(uint64_t(width) * height * 4,
-                             VK_BUFFER_USAGE_TRANSFER_DST_BIT)); // color
-    buffers.push_back(buffer(uint64_t(width) * height * 4,
-                             VK_BUFFER_USAGE_TRANSFER_DST_BIT)); // depth
-    color = image(VK_FORMAT_R8G8B8A8_UNORM,
-                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
-                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                  VK_IMAGE_ASPECT_COLOR_BIT);
-    depth =
-        image(VK_FORMAT_D32_SFLOAT,
-              VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-              VK_IMAGE_ASPECT_DEPTH_BIT);
+    createFrameStorage(pyramidPixels);
     VkSamplerCreateInfo sc{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sc.magFilter = sc.minFilter = VK_FILTER_NEAREST;
     sc.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -215,63 +197,12 @@ struct Vulkan : VulkanContext {
     pl.pushConstantRangeCount = 1;
     pl.pPushConstantRanges = &range;
     VK_OWN(layout, "pipeline_layout", vkCreatePipelineLayout, device, &pl, nullptr);
-    VkDescriptorPoolSize sizes[] = {
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 14},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}};
-    VkDescriptorPoolCreateInfo dp{
-        VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dp.maxSets = 2;
-    dp.poolSizeCount = 2;
-    dp.pPoolSizes = sizes;
-    VK_OWN(descriptors, "descriptor_pool", vkCreateDescriptorPool, device, &dp, nullptr);
-    VkDescriptorSetAllocateInfo da{
-        VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    da.descriptorPool = descriptors;
-    da.descriptorSetCount = 1;
-    da.pSetLayouts = &setLayout;
-    VK(vkAllocateDescriptorSets(device, &da, &set));
-    VK(vkAllocateDescriptorSets(device, &da, &swapSet));
-    std::array<VkDescriptorBufferInfo, 8> bi{};
-    std::array<VkWriteDescriptorSet, 8> writes{};
-    VkDescriptorImageInfo ii{sampler, depth.view,
-                             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    for (uint32_t i = 0; i < 8; i++) {
-      writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-      writes[i].dstSet = set;
-      writes[i].dstBinding = i;
-      writes[i].descriptorCount = 1;
-      writes[i].descriptorType = bindings[i].descriptorType;
-      if (i == 6)
-        writes[i].pImageInfo = &ii;
-      else {
-        auto &b = buffers[i == 7 ? 6 : i];
-        bi[i] = {b.buffer, 0, b.size};
-        writes[i].pBufferInfo = &bi[i];
-      }
-    }
-    vkUpdateDescriptorSets(device, 8, writes.data(), 0, nullptr);
-    std::swap(bi[0], bi[1]);
-    for (auto &w : writes)
-      w.dstSet = swapSet;
-    vkUpdateDescriptorSets(device, 8, writes.data(), 0, nullptr);
+    createFrameDescriptors();
     clearPass = renderPass(false);
     acquired("render_pass");
     loadPass = renderPass(true);
     acquired("render_pass");
-    VkImageView views[] = {color.view, depth.view};
-    VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-    fb.renderPass = clearPass;
-    fb.attachmentCount = 2;
-    fb.pAttachments = views;
-    fb.width = width;
-    fb.height = height;
-    fb.layers = 1;
-    VK_OWN(framebuffer, "framebuffer", vkCreateFramebuffer, device, &fb, nullptr);
-    VkQueryPoolCreateInfo qc{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-    qc.queryType = VK_QUERY_TYPE_TIMESTAMP;
-    qc.queryCount = 8;
-    if (timestamps)
-      VK_OWN(queries, "queries", vkCreateQueryPool, device, &qc, nullptr);
+    createFrameTarget();
     VkPipelineCacheCreateInfo cacheInfo{
         VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     VK_OWN(pipelineCache, "pipeline_cache", vkCreatePipelineCache, device, &cacheInfo, nullptr);
@@ -333,6 +264,136 @@ struct Vulkan : VulkanContext {
               << "},\"enabled\":{\"firstInstance\":" << firstInstance
               << ",\"multiDrawIndirect\":" << mdi
               << ",\"drawIndirectCount\":" << countEnabled << "}}}\n";
+  }
+  void createFrameStorage(uint64_t pixels) {
+    // Explicit allocation capacities, guarded extra command/id slots catch OOB
+    // writes.
+    buffers.reserve(9);
+    buffers.push_back(buffer(uint64_t(n) * sizeof(Object),
+                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+    buffers.push_back(buffer(uint64_t(n) * sizeof(Object),
+                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+    buffers.push_back(
+        buffer(uint64_t(n + 2) * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                         VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT));
+    buffers.push_back(buffer(16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                                     VK_BUFFER_USAGE_TRANSFER_DST_BIT));
+    buffers.push_back(
+        buffer(uint64_t(n + 1) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+    buffers.push_back(buffer(pixels * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+    buffers.push_back(buffer(
+        uint64_t(n) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)); // lods, binding7
+    buffers.push_back(buffer(uint64_t(width) * height * 4,
+                             VK_BUFFER_USAGE_TRANSFER_DST_BIT)); // color
+    buffers.push_back(buffer(uint64_t(width) * height * 4,
+                             VK_BUFFER_USAGE_TRANSFER_DST_BIT)); // depth
+    color = image(VK_FORMAT_R8G8B8A8_UNORM,
+                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                  VK_IMAGE_ASPECT_COLOR_BIT);
+    depth =
+        image(VK_FORMAT_D32_SFLOAT,
+              VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+              VK_IMAGE_ASPECT_DEPTH_BIT);
+  }
+  void createFrameDescriptors() {
+    VkDescriptorPoolSize sizes[] = {
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 14},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}};
+    VkDescriptorPoolCreateInfo dp{
+        VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    dp.maxSets = 2;
+    dp.poolSizeCount = 2;
+    dp.pPoolSizes = sizes;
+    VK_OWN(descriptors, "descriptor_pool", vkCreateDescriptorPool, device, &dp, nullptr);
+    VkDescriptorSetAllocateInfo da{
+        VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    da.descriptorPool = descriptors;
+    da.descriptorSetCount = 1;
+    da.pSetLayouts = &setLayout;
+    VK(vkAllocateDescriptorSets(device, &da, &set));
+    VK(vkAllocateDescriptorSets(device, &da, &swapSet));
+    std::array<VkDescriptorBufferInfo, 8> bi{};
+    std::array<VkWriteDescriptorSet, 8> writes{};
+    VkDescriptorImageInfo ii{sampler, depth.view,
+                             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    for (uint32_t i = 0; i < 8; i++) {
+      writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+      writes[i].dstSet = set;
+      writes[i].dstBinding = i;
+      writes[i].descriptorCount = 1;
+      writes[i].descriptorType = i == 6 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+                                        : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+      if (i == 6)
+        writes[i].pImageInfo = &ii;
+      else {
+        auto &b = buffers[i == 7 ? 6 : i];
+        bi[i] = {b.buffer, 0, b.size};
+        writes[i].pBufferInfo = &bi[i];
+      }
+    }
+    vkUpdateDescriptorSets(device, 8, writes.data(), 0, nullptr);
+    std::swap(bi[0], bi[1]);
+    for (auto &w : writes)
+      w.dstSet = swapSet;
+    vkUpdateDescriptorSets(device, 8, writes.data(), 0, nullptr);
+  }
+  void createFrameTarget() {
+    VkImageView views[] = {color.view, depth.view};
+    VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    fb.renderPass = clearPass;
+    fb.attachmentCount = 2;
+    fb.pAttachments = views;
+    fb.width = width;
+    fb.height = height;
+    fb.layers = 1;
+    VK_OWN(framebuffer, "framebuffer", vkCreateFramebuffer, device, &fb, nullptr);
+    VkQueryPoolCreateInfo qc{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    qc.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    qc.queryCount = 8;
+    if (timestamps)
+      VK_OWN(queries, "queries", vkCreateQueryPool, device, &qc, nullptr);
+  }
+  void swapFrame(FrameStorage &frame) noexcept {
+    std::swap(cb, frame.command);
+    std::swap(fence, frame.fence);
+    std::swap(descriptors, frame.descriptors);
+    std::swap(set, frame.set);
+    std::swap(swapSet, frame.swapSet);
+    std::swap(framebuffer, frame.framebuffer);
+    std::swap(color, frame.color);
+    std::swap(depth, frame.depth);
+    buffers.swap(frame.buffers);
+    std::swap(queries, frame.queries);
+  }
+  void selectFrame(uint32_t index) noexcept {
+    if (index != activeFrame) {
+      // The active slot's storage stays in the existing rendering members.
+      swapFrame(parkedFrames[activeFrame]);
+      swapFrame(parkedFrames[index]);
+      activeFrame = index;
+    }
+  }
+  void createFrameRing(uint32_t count, const std::vector<Object> &scene) {
+    parkedFrames.resize(count);
+    for (uint32_t i = 1; i < count; ++i) {
+      selectFrame(i);
+      VkCommandBufferAllocateInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+      command.commandPool = pool;
+      command.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+      command.commandBufferCount = 1;
+      VK(vkAllocateCommandBuffers(device, &command, &cb));
+      VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+      VK_OWN(fence, "frame_fence", vkCreateFence, device, &fenceInfo, nullptr);
+      createFrameStorage(pyramidPixels);
+      createFrameDescriptors();
+      createFrameTarget();
+      std::memcpy(buffers[0].map, scene.data(), scene.size() * sizeof(Object));
+    }
+    selectFrame(0);
   }
   uint32_t memoryType(uint32_t bits, VkMemoryPropertyFlags flags) {
     for (uint32_t i = 0; i < mem.memoryTypeCount; i++)
@@ -646,6 +707,18 @@ struct Vulkan : VulkanContext {
   void releaseResources() noexcept {
     if (device) {
       vkDeviceWaitIdle(device);
+      for (uint32_t i = 1; i < parkedFrames.size(); ++i) {
+        selectFrame(i);
+        disposeChild(device, queries, "queries", vkDestroyQueryPool);
+        disposeChild(device, framebuffer, "framebuffer", vkDestroyFramebuffer);
+        disposeChild(device, descriptors, "descriptor_pool", vkDestroyDescriptorPool);
+        disposeChild(device, fence, "frame_fence", vkDestroyFence);
+        releaseImage(depth);
+        releaseImage(color);
+        for (auto b = buffers.rbegin(); b != buffers.rend(); ++b)
+          releaseBuffer(*b);
+      }
+      selectFrame(0);
       disposeChild(device, warmCache, "warm_cache", vkDestroyPipelineCache);
       for (auto p = pipelines.rbegin(); p != pipelines.rend(); ++p)
         disposeChild(device, *p, "pipeline", vkDestroyPipeline);
@@ -797,10 +870,37 @@ struct SampleIdentity {
   }
 };
 
+using HostClock = std::chrono::steady_clock;
+uint64_t hostNs(HostClock::time_point time) {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
+}
+struct TimestampSample {
+  uint64_t ticks;
+  uint64_t available;
+};
+std::array<TimestampSample, 8> readQueueTimestamps(Vulkan &v) {
+  std::array<TimestampSample, 8> timestamps{};
+  VK(vkGetQueryPoolResults(v.device, v.queries, 0, uint32_t(timestamps.size()),
+                           sizeof(timestamps), timestamps.data(), sizeof(TimestampSample),
+                           VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT));
+  for (const auto &sample : timestamps)
+    if (!sample.available)
+      throw std::runtime_error("Unavailable timestamp after frame fence");
+  return timestamps;
+}
+
+struct RingSample {
+  uint64_t started{}, submitted{}, updateNs{}, recordNs{}, submitNs{}, writes{};
+  uint64_t waitStarted{}, waitEnded{}, retired{};
+  bool previousPending{};
+  std::array<TimestampSample, 8> timestamps{};
+};
+
 Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
            std::string mode, bool standardAlpha = false,
            uint32_t capacity = UINT32_MAX, bool measureStatic = false,
-           const SampleIdentity *sample = nullptr, uint32_t changedObjects = 0) {
+           const SampleIdentity *sample = nullptr, uint32_t changedObjects = 0,
+           RingSample *ringSample = nullptr) {
   using Clock = std::chrono::steady_clock;
   auto started = std::chrono::steady_clock::now();
   const bool dynamic = changedObjects != 0;
@@ -823,7 +923,10 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
   v.begin();
   if (v.timestamps)
     vkCmdResetQueryPool(v.cb, v.queries, 0, 8);
-  v.stamp(0);
+  if (ringSample)
+    vkCmdWriteTimestamp(v.cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, v.queries, 0);
+  else
+    v.stamp(0);
   v.barrier(VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_WRITE_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
   v.bindCompute(v.update, p, (v.n + 63) / 64);
@@ -1062,6 +1165,19 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
   v.stamp(7);
   const auto submitStarted = dynamic ? Clock::now() : started;
   auto submitCompleted = submitStarted;
+  if (ringSample) {
+    v.submitCommands();
+    const auto submitted = Clock::now();
+    ringSample->started = hostNs(started);
+    ringSample->submitted = hostNs(submitted);
+    ringSample->updateNs = hostNs(uploadCompleted) - hostNs(started)
+                          + hostNs(prepareCompleted) - hostNs(prepareStarted);
+    ringSample->recordNs = hostNs(prepareStarted) - hostNs(uploadCompleted)
+                          + hostNs(submitStarted) - hostNs(prepareCompleted);
+    ringSample->submitNs = hostNs(submitted) - hostNs(submitStarted);
+    ringSample->writes = writtenBytes;
+    return {};
+  }
   if (dynamic) {
     v.submitCommands();
     submitCompleted = Clock::now();
@@ -1071,18 +1187,7 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
   }
   const auto fenceCompleted = std::chrono::steady_clock::now();
   if (v.timestamps) {
-    struct TimestampSample {
-      uint64_t ticks;
-      uint64_t available;
-    };
-    TimestampSample ts[8]{};
-    VK(vkGetQueryPoolResults(v.device, v.queries, 0, 8, sizeof(ts), ts,
-                             sizeof(TimestampSample),
-                             VK_QUERY_RESULT_64_BIT |
-                                 VK_QUERY_RESULT_WITH_AVAILABILITY_BIT));
-    for (const auto &sample : ts)
-      if (!sample.available)
-        throw std::runtime_error("Unavailable timestamp after diagnostic fence");
+    const auto ts = readQueueTimestamps(v);
     double scale = v.properties.limits.timestampPeriod / 1e6;
     uint64_t mask = v.timestampBits == 64
                         ? UINT64_MAX
@@ -1204,6 +1309,81 @@ void compare(const Result &a, const Result &b, uint32_t tolerance = 0) {
     throw std::runtime_error("Image mismatch channels=" +
                              std::to_string(errors));
 }
+void checkFinalFrame(Vulkan &vk, const std::vector<uint8_t> &expected, bool wrongReference = false) {
+  vk.begin();
+  vk.transition(vk.color, VK_IMAGE_ASPECT_COLOR_BIT,
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_ACCESS_TRANSFER_READ_BIT);
+  vk.copyImage(vk.color, VK_IMAGE_ASPECT_COLOR_BIT, vk.buffers[7]);
+  vk.barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+             VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+  vk.submit();
+  const auto *pixels = static_cast<const uint8_t *>(vk.buffers[7].map);
+  const uint8_t first = expected.front() ^ uint8_t(wrongReference);
+  if (pixels[0] != first || std::memcmp(pixels + 1, expected.data() + 1, expected.size() - 1) != 0)
+    throw std::runtime_error("Measurement final image differs from diagnostic reference");
+}
+
+void runRingPhase(Vulkan &vk, const std::vector<Object> &original,
+                  const std::vector<Object> &changed, Push push, const std::string &arm,
+                  const std::string &runId, const char *phase, uint32_t first, uint32_t count,
+                  uint32_t depth, uint32_t changedObjects) {
+  std::vector<RingSample> samples(count);
+  auto retire = [&](uint32_t index) {
+    vk.selectFrame(index % depth);
+    auto &sample = samples[index];
+    sample.waitStarted = hostNs(HostClock::now());
+    vk.waitForSubmission();
+    sample.waitEnded = hostNs(HostClock::now());
+    sample.timestamps = readQueueTimestamps(vk);
+    sample.retired = hostNs(HostClock::now());
+  };
+  VkFence previous{};
+  const auto started = HostClock::now();
+  for (uint32_t index = 0; index < count; ++index) {
+    if (index >= depth)
+      retire(index - depth);
+    vk.selectFrame(index % depth);
+    auto &sample = samples[index];
+    run(vk, (first + index) % 2 ? changed : original, push, arm, false, UINT32_MAX,
+        true, nullptr, changedObjects, &sample);
+    if (previous && depth > 1) {
+      const auto status = vkGetFenceStatus(vk.device, previous);
+      if (status != VK_NOT_READY)
+        VK(status);
+      sample.previousPending = status == VK_NOT_READY;
+    }
+    previous = vk.fence;
+  }
+  for (uint32_t index = count > depth ? count - depth : 0; index < count; ++index)
+    retire(index);
+  const auto finished = HostClock::now();
+  std::cout << "{\"ring_phase\":\"" << phase << "\",\"first_frame\":" << first
+            << ",\"frames\":" << count << ",\"start_ns\":" << hostNs(started)
+            << ",\"end_ns\":" << hostNs(finished) << "}\n";
+  for (uint32_t index = 0; index < count; ++index) {
+    const auto &sample = samples[index];
+    std::cout << "{\"run_id\":\"" << runId << "\",\"frame_index\":" << first + index
+              << ",\"slot\":" << index % depth << ",\"arm\":\"" << arm << "\""
+              << ",\"start_ns\":" << sample.started << ",\"submitted_ns\":" << sample.submitted
+              << ",\"update_ns\":" << sample.updateNs << ",\"record_ns\":" << sample.recordNs
+              << ",\"submit_ns\":" << sample.submitNs << ",\"mapped_bytes\":" << sample.writes
+              << ",\"wait_start_ns\":" << sample.waitStarted << ",\"wait_end_ns\":" << sample.waitEnded
+              << ",\"query_read_end_ns\":" << sample.retired
+              << ",\"previous_fence_pending_after_submit\":" << sample.previousPending
+              << ",\"ticks\":[";
+    for (size_t i = 0; i < sample.timestamps.size(); ++i)
+      std::cout << (i ? "," : "") << sample.timestamps[i].ticks;
+    std::cout << "],\"available\":[";
+    for (size_t i = 0; i < sample.timestamps.size(); ++i)
+      std::cout << (i ? "," : "") << sample.timestamps[i].available;
+    std::cout << "]}\n";
+  }
+}
+
 int main(int argc, char **argv) {
   try {
     uint32_t n = 1000;
@@ -1215,6 +1395,8 @@ int main(int argc, char **argv) {
     std::string sampleRun;
     uint32_t measurementFrames = 0;
     uint32_t warmupFrames = 0;
+    uint32_t ringDepth = 0;
+    bool wrongReference = false;
     for (int i = 1; i < argc; i++) {
       std::string arg = argv[i];
       if (arg == "--instances" && i + 1 < argc)
@@ -1229,6 +1411,14 @@ int main(int argc, char **argv) {
       }
       else if (arg == "--measure-static" && i + 1 < argc)
         measurementArm = argv[++i];
+      else if (arg == "--frame-ring" && i + 1 < argc) {
+        const std::string count = argv[++i];
+        if (count != "1" && count != "3")
+          throw std::runtime_error("Frame ring depth must be 1 or 3");
+        ringDepth = count == "1" ? 1 : 3;
+      }
+      else if (arg == "--wrong-reference")
+        wrongReference = true;
       else if (arg == "--dynamic-updates" && i + 1 < argc) {
         dynamicUpdates = argv[++i];
         if (dynamicUpdates != "sparse" && dynamicUpdates != "full")
@@ -1265,6 +1455,8 @@ int main(int argc, char **argv) {
     if (n != 1000 && n != 10000 && n != 100000)
       throw std::runtime_error("Unsupported workload (no silent downscale)");
     const bool dynamic = !dynamicUpdates.empty();
+    if ((ringDepth && (!dynamic || measurementArm.empty())) || (wrongReference && !ringDepth))
+      throw std::runtime_error("Frame ring requires the dynamic measurement path");
     if (measurementArm.empty() ? measurementFrames != 0 || warmupFrames != 0 || !sampleRun.empty() || dynamic :
         ((measurementArm != "cpu" && measurementArm != "count" && !(dynamic && measurementArm == "fixed")) ||
          measurementFrames == 0 || measurementFrames > 100000 ||
@@ -1303,6 +1495,28 @@ int main(int argc, char **argv) {
                   << "\",\"changed_objects\":" << changedObjects
                   << ",\"calibrated_states\":2}\n";
       }
+      if (ringDepth) {
+        vk.createFrameRing(ringDepth, scene);
+        std::cout << "{\"measurement_identity\":\"frame-ring-v1\",\"run_id\":\""
+                  << sampleRun << "\",\"depth\":" << ringDepth
+                  << ",\"lab_allocation_bytes\":" << vk.allocated << "}\n";
+        runRingPhase(vk, scene, changed, p, measurementArm, sampleRun,
+                     "warmup", 0, warmupFrames, ringDepth, changedObjects);
+        runRingPhase(vk, scene, changed, p, measurementArm, sampleRun,
+                     "measurement", warmupFrames, measurementFrames, ringDepth, changedObjects);
+        const uint32_t checks = std::min(measurementFrames, ringDepth);
+        for (uint32_t offset = 0; offset < checks; ++offset) {
+          const auto index = measurementFrames - checks + offset;
+          vk.selectFrame(index % ringDepth);
+          const auto &expected = (warmupFrames + index) % 2 ? changedReference.image : reference.image;
+          checkFinalFrame(vk, expected, wrongReference);
+        }
+        if (validationErrors)
+          throw std::runtime_error("Validation errors=" + std::to_string(validationErrors));
+        std::cout << "{\"status\":\"PASS\",\"scope\":\"frame_ring_dynamic_offscreen_measurement\","
+                     "\"final_image_compare\":\"PASS\",\"slots_checked\":" << checks << "}\n";
+        return 0;
+      }
       if (!sampleRun.empty())
         std::cout << "{\"measurement_identity\":\"frame-pair-v2\",\"run_id\":\""
                   << sampleRun << "\",\"warmup_frames\":" << warmupFrames << "}\n";
@@ -1318,21 +1532,9 @@ int main(int argc, char **argv) {
       for (uint32_t frame = 0; frame < measurementFrames; ++frame)
         measureFrame(warmupFrames + frame);
       std::cout << "{\"phase\":\"final_readback\"}\n";
-      vk.begin();
-      vk.transition(vk.color, VK_IMAGE_ASPECT_COLOR_BIT,
-                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
-      vk.copyImage(vk.color, VK_IMAGE_ASPECT_COLOR_BIT, vk.buffers[7]);
-      vk.barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                 VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
-      vk.submit();
       const auto &finalImage = dynamic && (warmupFrames + measurementFrames - 1) % 2
                                    ? changedReference.image : reference.image;
-      if (std::memcmp(vk.buffers[7].map, finalImage.data(), finalImage.size()) != 0)
-        throw std::runtime_error("Measurement final image differs from diagnostic reference");
+      checkFinalFrame(vk, finalImage);
       if (validationErrors)
         throw std::runtime_error("Validation errors=" + std::to_string(validationErrors));
       std::cout << "{\"status\":\"PASS\",\"scope\":\""
