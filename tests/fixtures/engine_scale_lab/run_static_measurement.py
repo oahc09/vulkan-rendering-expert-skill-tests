@@ -5,8 +5,10 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import time
+import uuid
 
 from verify_timestamps import verify
 
@@ -23,7 +25,20 @@ def summarize(samples):
     }}
 
 
-def inspect_output(path, device, arm, frames):
+def check_frame_pairs(rows, run_id, first, count, arm):
+    if len(rows) != 2 * count:
+        raise ValueError('incomplete sample pairs')
+    for offset in range(count):
+        timestamp, host = rows[2 * offset:2 * offset + 2]
+        for row, kind in ((timestamp, 'gpu_timestamp'), (host, 'host_frame')):
+            if (row.get('run_id') != run_id or type(row.get('frame_index')) is not int
+                    or row['frame_index'] != first + offset or row.get('sample_kind') != kind):
+                raise ValueError('sample identity mismatch: repeated, missing, reordered or foreign frame')
+        if 'timestamp_source' not in timestamp or host.get('measurement_mode') != arm:
+            raise ValueError('wrong sample payload for frame pair')
+
+
+def inspect_output(path, device, arm, frames, *, run_id=None, warmup_frames=None):
     rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line.startswith('{')]
     if not rows or rows[-1] != {'status': 'PASS', 'scope': 'serialized_static_offscreen_measurement',
                                 'final_image_compare': 'PASS'}:
@@ -37,6 +52,24 @@ def inspect_output(path, device, arm, frames):
         raise ValueError('invalid validation-layer observation')
     first, = [i for i, row in enumerate(rows) if row.get('phase') == 'measurement' and row.get('frames') == frames]
     last, = [i for i, row in enumerate(rows) if row.get('phase') == 'final_readback']
+    identities = [(i, row) for i, row in enumerate(rows) if 'measurement_identity' in row]
+    if run_id is not None or identities or any('run_id' in row for row in rows):
+        if len(identities) != 1:
+            raise ValueError('missing or duplicate measurement identity')
+        i, identity = identities[0]
+        observed_run = identity.get('run_id')
+        warmup = identity.get('warmup_frames')
+        if (identity['measurement_identity'] != 'frame-pair-v2'
+                or not isinstance(observed_run, str) or not re.fullmatch('[0-9a-f]{32}', observed_run)
+                or (run_id is not None and observed_run != run_id)
+                or type(warmup) is not int or not 0 <= warmup <= 1000
+                or (warmup_frames is not None and warmup != warmup_frames)):
+            raise ValueError('measurement identity does not match run plan')
+        j, = [k for k, row in enumerate(rows) if row.get('phase') == 'warmup' and row.get('frames') == warmup]
+        if not i < j < first < last:
+            raise ValueError('measurement phases out of order')
+        check_frame_pairs(rows[j + 1:first], observed_run, 0, warmup, arm)
+        check_frame_pairs(rows[first + 1:last], observed_run, warmup, frames, arm)
     samples = rows[first + 1:last]
     check = verify(samples, capability, mode_key='measurement_mode')
     if check['status'] != 'DIAGNOSTIC_TIMESTAMPS_REPRODUCED':
@@ -51,10 +84,14 @@ def inspect_output(path, device, arm, frames):
     mask = (1 << capability['timestamp_valid_bits']) - 1
     gpu_ms = [((stamp['ticks'][7] - stamp['ticks'][0]) & mask) * capability['timestamp_period_ns'] / 1e6
               for stamp in stamp_rows]
-    return {'host_serialized_frame_ms': summarize(host_ms), 'gpu_queue_interval_ms': summarize(gpu_ms),
+    result = {'host_serialized_frame_ms': summarize(host_ms), 'gpu_queue_interval_ms': summarize(gpu_ms),
             'host_interval_sum_ms': sum(host_ms), 'timestamp_checks': check,
             'capability_snapshot': capability, 'validation_enabled': bool(validation),
             'final_image_compare': 'PASS'}
+    if identities:
+        result['sample_identity'] = {'schema': 'frame-pair-v2', 'run_id': observed_run,
+                                     'warmup_frames': warmup, 'measured_frames': frames}
+    return result
 
 
 def main():
@@ -84,6 +121,9 @@ def main():
             'environment': {key: os.environ.get(key) for key in ('VK_DRIVER_FILES', 'VK_LAYER_ENABLES', 'VK_LAYER_PATH')},
             'unobserved': ['presentation', 'thermal_steady_state', 'energy', 'cpu_stage_breakdown']}
     args.out.mkdir(parents=True, exist_ok=False)
+    plan['sample_identity'] = 'frame-pair-v2'
+    plan['run_ids'] = {f'round-{i}-{arm}': uuid.uuid4().hex
+                       for i, order in enumerate(plan['order'], 1) for arm in order}
     plan_path = args.out / 'plan.json'
     plan_path.write_text(json.dumps(plan, indent=2) + '\n', encoding='utf-8')
     report = {'plan_sha256': digest(plan_path), 'rounds': [], 'decision': 'NEEDS_MEASUREMENT'}
@@ -93,11 +133,12 @@ def main():
             pair = {}
             for arm in order:
                 name = f'round-{index}-{arm}'
+                run_id = plan['run_ids'][name]
                 command = [str(exe), '--shaders', str(shaders), '--instances', str(args.instances),
                            '--device-uuid', args.device_uuid, '--measure-static', arm,
-                           '--frames', str(args.frames), '--warmup', str(args.warmup)]
+                           '--frames', str(args.frames), '--warmup', str(args.warmup), '--sample-run-id', run_id]
                 stdout, stderr = (args.out / (name + suffix) for suffix in ('.stdout', '.stderr'))
-                event = {'attempt_id': name, 'plan_sha256': report['plan_sha256'], 'command': command}
+                event = {'attempt_id': name, 'run_id': run_id, 'plan_sha256': report['plan_sha256'], 'command': command}
                 journal.write(json.dumps(event | {'event': 'started', 'unix_ns': time.time_ns()}) + '\n')
                 journal.flush()
                 os.fsync(journal.fileno())
@@ -108,7 +149,8 @@ def main():
                     evidence['exit_code'] = outcome.returncode
                     if outcome.returncode != 0:
                         raise ValueError('measurement process failed')
-                    evidence.update(inspect_output(stdout, args.device_uuid, arm, args.frames))
+                    evidence.update(inspect_output(stdout, args.device_uuid, arm, args.frames,
+                                                   run_id=run_id, warmup_frames=args.warmup))
                     current = evidence['capability_snapshot'], evidence['validation_enabled']
                     if identity is None:
                         identity = current

@@ -1,4 +1,5 @@
 """Host controls for the serialized static measurement report."""
+import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -62,3 +63,48 @@ def test_rejects_unusable_capture(model, tmp_path, defect):
     write(log, rows)
     with pytest.raises(ValueError):
         model.inspect_output(log, 'a' * 32, 'cpu', 1)
+
+
+def identified_capture():
+    old = capture()
+    run_id = 'b' * 32
+    rows = old[:1] + [
+        {'measurement_identity': 'frame-pair-v2', 'run_id': run_id, 'warmup_frames': 1},
+        old[1],
+    ]
+    for frame in range(3):
+        if frame == 1:
+            rows.append({'phase': 'measurement', 'frames': 2})
+        timestamp = copy.deepcopy(old[4])
+        measurement = copy.deepcopy(old[5])
+        timestamp.update(run_id=run_id, frame_index=frame, sample_kind='gpu_timestamp')
+        measurement.update(run_id=run_id, frame_index=frame, sample_kind='host_frame')
+        rows.extend((timestamp, measurement))
+    return rows + old[-2:]
+
+
+def test_identified_frames_can_have_equal_timestamp_values(model, tmp_path):
+    log = tmp_path / 'out'
+    write(log, identified_capture())
+    result = model.inspect_output(log, 'a' * 32, 'cpu', 2, run_id='b' * 32, warmup_frames=1)
+    assert result['sample_identity']['measured_frames'] == 2
+    assert result['gpu_queue_interval_ms']['p95'] == 7e-6
+
+
+@pytest.mark.parametrize('defect', ['copied_pair', 'foreign_run', 'reordered', 'wrong_kind', 'no_header'])
+def test_identified_measurement_rejects_corrupted_sample_identity(model, tmp_path, defect):
+    rows = identified_capture()
+    if defect == 'copied_pair':
+        rows[8:10] = copy.deepcopy(rows[6:8])
+    elif defect == 'foreign_run':
+        rows[9]['run_id'] = 'c' * 32
+    elif defect == 'reordered':
+        rows[6:10] = rows[8:10] + rows[6:8]
+    elif defect == 'wrong_kind':
+        rows[8]['sample_kind'] = 'host_frame'
+    else:
+        rows.pop(1)
+    log = tmp_path / 'out'
+    write(log, rows)
+    with pytest.raises(ValueError, match='identity'):
+        model.inspect_output(log, 'a' * 32, 'cpu', 2, run_id='b' * 32, warmup_frames=1)

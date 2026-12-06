@@ -36,6 +36,15 @@ std::string hexDeviceUUID(const uint8_t (&bytes)[VK_UUID_SIZE]) {
       throw std::runtime_error(std::string(#call) + ": " +                     \
                                std::to_string(checked_result_));               \
   } while (0)
+// Runtime errors can leave Vulkan output parameters poisoned. Commit ownership
+// only after a successful call and before running an optional failpoint.
+#define VK_OWN(owner, label, fn, ...)                                           \
+  do {                                                                         \
+    decltype(owner) created{};                                                 \
+    VK(fn(__VA_ARGS__, &created));                                             \
+    owner = created;                                                           \
+    acquired(label);                                                           \
+  } while (0)
 struct Object {
   float sphere[4];
   uint32_t meta[4];
@@ -61,6 +70,10 @@ struct Image {
   VkImage image{};
   VkDeviceMemory memory{};
   VkImageView view{};
+};
+struct InitAudit {
+  void (*created)(const char *){};
+  void (*destroyed)(const char *) noexcept{};
 };
 static uint32_t validationErrors = 0;
 static std::string artifactDirectory;
@@ -102,15 +115,50 @@ struct Vulkan {
       alpha{}, graphicsReverse{}, additiveReverse{}, alphaReverse{};
   VkQueryPool queries{};
   VkPipelineCache pipelineCache{};
+  VkPipelineCache warmCache{};
   bool timestamps = false;
   uint32_t timestampBits = 0;
   uint32_t width = 65, height = 49, levels = 1, n;
   uint64_t allocated = 0;
   std::string shaders;
+  InitAudit initAudit;
   Vulkan(uint32_t size, std::string shaderDir, bool forceLow,
          const std::string &requestedUUID = {},
-         std::vector<const char *> instanceExtensions = {})
-      : n(size), shaders(shaderDir) {
+         std::vector<const char *> instanceExtensions = {}, InitAudit audit = {})
+      : n(size), shaders(std::move(shaderDir)), initAudit(audit) {
+    try {
+      initialize(forceLow, requestedUUID, std::move(instanceExtensions));
+    } catch (...) {
+      release();
+      throw;
+    }
+  }
+  Vulkan(const Vulkan &) = delete;
+  Vulkan &operator=(const Vulkan &) = delete;
+
+  void acquired(const char *name) const {
+    if (initAudit.created)
+      initAudit.created(name);
+  }
+
+  template <typename Handle, typename Destroy>
+  void dispose(Handle &handle, const char *name, Destroy destroy) noexcept {
+    if (handle) {
+      destroy(handle);
+      handle = {};
+      if (initAudit.destroyed)
+        initAudit.destroyed(name);
+    }
+  }
+
+  template <typename Parent, typename Handle, typename Destroy>
+  void disposeChild(Parent parent, Handle &handle, const char *name,
+                    Destroy destroy) noexcept {
+    dispose(handle, name, [&](Handle h) { destroy(parent, h, nullptr); });
+  }
+
+  void initialize(bool forceLow, const std::string &requestedUUID,
+                  std::vector<const char *> instanceExtensions) {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "Engine Scale Lab";
     app.apiVersion = VK_API_VERSION_1_2;
@@ -139,11 +187,11 @@ struct Vulkan {
     }
     info.enabledExtensionCount = uint32_t(instanceExtensions.size());
     info.ppEnabledExtensionNames = instanceExtensions.data();
-    VK(vkCreateInstance(&info, nullptr, &instance));
+    VK_OWN(instance, "instance", vkCreateInstance, &info, nullptr);
     if (validation) {
       auto fn = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
           instance, "vkCreateDebugUtilsMessengerEXT");
-      VK(fn(instance, &di, nullptr, &messenger));
+      VK_OWN(messenger, "debug_messenger", fn, instance, &di, nullptr);
     }
     uint32_t devices = 0;
     VK(vkEnumeratePhysicalDevices(instance, &devices, nullptr));
@@ -224,7 +272,7 @@ struct Vulkan {
     dc.pEnabledFeatures = &enabled;
     dc.queueCreateInfoCount = 1;
     dc.pQueueCreateInfos = &qi;
-    VK(vkCreateDevice(physical, &dc, nullptr, &device));
+    VK_OWN(device, "device", vkCreateDevice, physical, &dc, nullptr);
     if (countEnabled)
       drawIndirectCount = reinterpret_cast<PFN_vkCmdDrawIndirectCount>(
           vkGetDeviceProcAddr(device, "vkCmdDrawIndirectCount"));
@@ -241,7 +289,7 @@ struct Vulkan {
     VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pc.queueFamilyIndex = family;
     pc.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    VK(vkCreateCommandPool(device, &pc, nullptr, &pool));
+    VK_OWN(pool, "command_pool", vkCreateCommandPool, device, &pc, nullptr);
     VkCommandBufferAllocateInfo ca{
         VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     ca.commandPool = pool;
@@ -249,7 +297,7 @@ struct Vulkan {
     ca.commandBufferCount = 1;
     VK(vkAllocateCommandBuffers(device, &ca, &cb));
     VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    VK(vkCreateFence(device, &fc, nullptr, &fence));
+    VK_OWN(fence, "fence", vkCreateFence, device, &fc, nullptr);
     uint32_t w = width, h = height;
     uint64_t pixels = uint64_t(w) * h;
     while (w > 1 || h > 1) {
@@ -260,6 +308,7 @@ struct Vulkan {
     }
     // Explicit allocation capacities, guarded extra command/id slots catch OOB
     // writes.
+    buffers.reserve(9);
     buffers.push_back(buffer(uint64_t(n) * sizeof(Object),
                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
     buffers.push_back(buffer(uint64_t(n) * sizeof(Object),
@@ -294,7 +343,7 @@ struct Vulkan {
     sc.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     sc.addressModeU = sc.addressModeV = sc.addressModeW =
         VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    VK(vkCreateSampler(device, &sc, nullptr, &sampler));
+    VK_OWN(sampler, "sampler", vkCreateSampler, device, &sc, nullptr);
     std::array<VkDescriptorSetLayoutBinding, 8> bindings{};
     for (uint32_t i = 0; i < 8; i++) {
       bindings[i].binding = i;
@@ -309,7 +358,7 @@ struct Vulkan {
         VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     sl.bindingCount = 8;
     sl.pBindings = bindings.data();
-    VK(vkCreateDescriptorSetLayout(device, &sl, nullptr, &setLayout));
+    VK_OWN(setLayout, "set_layout", vkCreateDescriptorSetLayout, device, &sl, nullptr);
     VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT |
                                   VK_SHADER_STAGE_VERTEX_BIT,
                               0, sizeof(Push)};
@@ -319,7 +368,7 @@ struct Vulkan {
     pl.pSetLayouts = &setLayout;
     pl.pushConstantRangeCount = 1;
     pl.pPushConstantRanges = &range;
-    VK(vkCreatePipelineLayout(device, &pl, nullptr, &layout));
+    VK_OWN(layout, "pipeline_layout", vkCreatePipelineLayout, device, &pl, nullptr);
     VkDescriptorPoolSize sizes[] = {
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 14},
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2}};
@@ -328,7 +377,7 @@ struct Vulkan {
     dp.maxSets = 2;
     dp.poolSizeCount = 2;
     dp.pPoolSizes = sizes;
-    VK(vkCreateDescriptorPool(device, &dp, nullptr, &descriptors));
+    VK_OWN(descriptors, "descriptor_pool", vkCreateDescriptorPool, device, &dp, nullptr);
     VkDescriptorSetAllocateInfo da{
         VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     da.descriptorPool = descriptors;
@@ -360,7 +409,9 @@ struct Vulkan {
       w.dstSet = swapSet;
     vkUpdateDescriptorSets(device, 8, writes.data(), 0, nullptr);
     clearPass = renderPass(false);
+    acquired("render_pass");
     loadPass = renderPass(true);
+    acquired("render_pass");
     VkImageView views[] = {color.view, depth.view};
     VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     fb.renderPass = clearPass;
@@ -369,15 +420,15 @@ struct Vulkan {
     fb.width = width;
     fb.height = height;
     fb.layers = 1;
-    VK(vkCreateFramebuffer(device, &fb, nullptr, &framebuffer));
+    VK_OWN(framebuffer, "framebuffer", vkCreateFramebuffer, device, &fb, nullptr);
     VkQueryPoolCreateInfo qc{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     qc.queryType = VK_QUERY_TYPE_TIMESTAMP;
     qc.queryCount = 8;
     if (timestamps)
-      VK(vkCreateQueryPool(device, &qc, nullptr, &queries));
+      VK_OWN(queries, "queries", vkCreateQueryPool, device, &qc, nullptr);
     VkPipelineCacheCreateInfo cacheInfo{
         VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    VK(vkCreatePipelineCache(device, &cacheInfo, nullptr, &pipelineCache));
+    VK_OWN(pipelineCache, "pipeline_cache", vkCreatePipelineCache, device, &cacheInfo, nullptr);
     auto pipelineStart = std::chrono::steady_clock::now();
     update = compute("update.comp");
     hiz = compute("hiz.comp");
@@ -396,10 +447,9 @@ struct Vulkan {
                               cacheData.data()));
     cacheInfo.initialDataSize = cacheBytes;
     cacheInfo.pInitialData = cacheData.data();
-    VkPipelineCache warmCache{};
-    VK(vkCreatePipelineCache(device, &cacheInfo, nullptr, &warmCache));
+    VK_OWN(warmCache, "warm_cache", vkCreatePipelineCache, device, &cacheInfo, nullptr);
     VK(vkMergePipelineCaches(device, pipelineCache, 1, &warmCache));
-    vkDestroyPipelineCache(device, warmCache, nullptr);
+    disposeChild(device, warmCache, "warm_cache", vkDestroyPipelineCache);
     std::cout << "{\"pipeline_build_and_cache_roundtrip_ms\":"
               << std::chrono::duration<double, std::milli>(
                      std::chrono::steady_clock::now() - pipelineStart)
@@ -451,22 +501,27 @@ struct Vulkan {
       throw std::runtime_error("Storage range exceeded");
     Buffer b;
     b.size = size;
-    VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    ci.size = size;
-    ci.usage = usage;
-    VK(vkCreateBuffer(device, &ci, nullptr, &b.buffer));
-    VkMemoryRequirements req;
-    vkGetBufferMemoryRequirements(device, b.buffer, &req);
-    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    ai.allocationSize = req.size;
-    ai.memoryTypeIndex = memoryType(req.memoryTypeBits,
-                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    VK(vkAllocateMemory(device, &ai, nullptr, &b.memory));
-    VK(vkBindBufferMemory(device, b.buffer, b.memory, 0));
-    VK(vkMapMemory(device, b.memory, 0, size, 0, &b.map));
-    allocated += req.size;
-    return b;
+    try {
+      VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+      ci.size = size;
+      ci.usage = usage;
+      VK_OWN(b.buffer, "buffer", vkCreateBuffer, device, &ci, nullptr);
+      VkMemoryRequirements req;
+      vkGetBufferMemoryRequirements(device, b.buffer, &req);
+      VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+      ai.allocationSize = req.size;
+      ai.memoryTypeIndex = memoryType(req.memoryTypeBits,
+                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+      VK_OWN(b.memory, "buffer_memory", vkAllocateMemory, device, &ai, nullptr);
+      VK(vkBindBufferMemory(device, b.buffer, b.memory, 0));
+      VK_OWN(b.map, "buffer_mapping", vkMapMemory, device, b.memory, 0, size, 0);
+      allocated += req.size;
+      return b;
+    } catch (...) {
+      releaseBuffer(b);
+      throw;
+    }
   }
   Image image(VkFormat format, VkImageUsageFlags usage,
               VkImageAspectFlags aspect) {
@@ -475,30 +530,35 @@ struct Vulkan {
         physical, format, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, usage, 0,
         &props));
     Image im;
-    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    ci.imageType = VK_IMAGE_TYPE_2D;
-    ci.format = format;
-    ci.extent = {width, height, 1};
-    ci.mipLevels = ci.arrayLayers = 1;
-    ci.samples = VK_SAMPLE_COUNT_1_BIT;
-    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ci.usage = usage;
-    VK(vkCreateImage(device, &ci, nullptr, &im.image));
-    VkMemoryRequirements req;
-    vkGetImageMemoryRequirements(device, im.image, &req);
-    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    ai.allocationSize = req.size;
-    ai.memoryTypeIndex = memoryType(req.memoryTypeBits, 0);
-    VK(vkAllocateMemory(device, &ai, nullptr, &im.memory));
-    VK(vkBindImageMemory(device, im.image, im.memory, 0));
-    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image = im.image;
-    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    vi.format = format;
-    vi.subresourceRange = {aspect, 0, 1, 0, 1};
-    VK(vkCreateImageView(device, &vi, nullptr, &im.view));
-    allocated += req.size;
-    return im;
+    try {
+      VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+      ci.imageType = VK_IMAGE_TYPE_2D;
+      ci.format = format;
+      ci.extent = {width, height, 1};
+      ci.mipLevels = ci.arrayLayers = 1;
+      ci.samples = VK_SAMPLE_COUNT_1_BIT;
+      ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+      ci.usage = usage;
+      VK_OWN(im.image, "image", vkCreateImage, device, &ci, nullptr);
+      VkMemoryRequirements req;
+      vkGetImageMemoryRequirements(device, im.image, &req);
+      VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+      ai.allocationSize = req.size;
+      ai.memoryTypeIndex = memoryType(req.memoryTypeBits, 0);
+      VK_OWN(im.memory, "image_memory", vkAllocateMemory, device, &ai, nullptr);
+      VK(vkBindImageMemory(device, im.image, im.memory, 0));
+      VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+      vi.image = im.image;
+      vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+      vi.format = format;
+      vi.subresourceRange = {aspect, 0, 1, 0, 1};
+      VK_OWN(im.view, "image_view", vkCreateImageView, device, &vi, nullptr);
+      allocated += req.size;
+      return im;
+    } catch (...) {
+      releaseImage(im);
+      throw;
+    }
   }
   VkShaderModule shader(std::string name) {
     std::ifstream f(shaders + "/" + name + ".spv",
@@ -518,22 +578,43 @@ struct Vulkan {
     VK(vkCreateShaderModule(device, &ci, nullptr, &result));
     return result;
   }
+  struct ShaderOwner {
+    Vulkan &parent;
+    VkShaderModule value;
+    const char *label = "shader_module";
+    ~ShaderOwner() {
+      parent.disposeChild(parent.device, value, label, vkDestroyShaderModule);
+    }
+  };
+
+  void retainPipeline(VkPipeline pipeline) {
+    if (!pipeline)
+      return;
+    try {
+      pipelines.push_back(pipeline);
+    } catch (...) {
+      vkDestroyPipeline(device, pipeline, nullptr);
+      throw;
+    }
+    acquired("pipeline");
+  }
+
   VkPipeline compute(std::string name, const VkSpecializationInfo *specialization = nullptr) {
-    VkShaderModule sm = shader(name);
+    ShaderOwner sm{*this, shader(name)};
+    acquired("shader_module");
     VkComputePipelineCreateInfo ci{
         VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
     ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    ci.stage.module = sm;
+    ci.stage.module = sm.value;
     ci.stage.pName = "main";
     ci.stage.pSpecializationInfo = specialization;
     ci.layout = layout;
-    VkPipeline p;
+    VkPipeline p{};
     VkResult result =
         vkCreateComputePipelines(device, pipelineCache, 1, &ci, nullptr, &p);
-    vkDestroyShaderModule(device, sm, nullptr);
+    retainPipeline(p);
     VK(result);
-    pipelines.push_back(p);
     return p;
   }
   VkRenderPass renderPass(bool load) {
@@ -571,13 +652,16 @@ struct Vulkan {
     return p;
   }
   VkPipeline graphicsPipeline(int blend, bool reversed = false) {
-    auto vs = shader("scene.vert"), fs = shader("scene.frag");
+    ShaderOwner vs{*this, shader("scene.vert"), "graphics_shader_module"};
+    acquired("graphics_shader_module");
+    ShaderOwner fs{*this, shader("scene.frag")};
+    acquired("shader_module");
     VkPipelineShaderStageCreateInfo st[2]{};
     for (int i = 0; i < 2; i++) {
       st[i] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
       st[i].stage =
           i ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
-      st[i].module = i ? fs : vs;
+      st[i].module = i ? fs.value : vs.value;
       st[i].pName = "main";
     }
     VkPipelineVertexInputStateCreateInfo vi{
@@ -636,13 +720,11 @@ struct Vulkan {
     ci.pColorBlendState = &bs;
     ci.layout = layout;
     ci.renderPass = clearPass;
-    VkPipeline p;
+    VkPipeline p{};
     VkResult result =
         vkCreateGraphicsPipelines(device, pipelineCache, 1, &ci, nullptr, &p);
-    vkDestroyShaderModule(device, vs, nullptr);
-    vkDestroyShaderModule(device, fs, nullptr);
+    retainPipeline(p);
     VK(result);
-    pipelines.push_back(p);
     return p;
   }
   void begin() {
@@ -720,42 +802,49 @@ struct Vulkan {
       vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries,
                           index);
   }
-  ~Vulkan() {
-    if (!device)
-      return;
-    vkDeviceWaitIdle(device);
-    if (queries)
-      vkDestroyQueryPool(device, queries, nullptr);
-    for (auto p : pipelines)
-      vkDestroyPipeline(device, p, nullptr);
-    vkDestroyPipelineCache(device, pipelineCache, nullptr);
-    vkDestroyFramebuffer(device, framebuffer, nullptr);
-    vkDestroyRenderPass(device, clearPass, nullptr);
-    vkDestroyRenderPass(device, loadPass, nullptr);
-    vkDestroyDescriptorPool(device, descriptors, nullptr);
-    vkDestroyPipelineLayout(device, layout, nullptr);
-    vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
-    vkDestroySampler(device, sampler, nullptr);
-    for (auto im : {color, depth}) {
-      vkDestroyImageView(device, im.view, nullptr);
-      vkDestroyImage(device, im.image, nullptr);
-      vkFreeMemory(device, im.memory, nullptr);
-    }
-    for (auto b : buffers) {
-      vkUnmapMemory(device, b.memory);
-      vkDestroyBuffer(device, b.buffer, nullptr);
-      vkFreeMemory(device, b.memory, nullptr);
-    }
-    vkDestroyFence(device, fence, nullptr);
-    vkDestroyCommandPool(device, pool, nullptr);
-    vkDestroyDevice(device, nullptr);
-    if (messenger)
-      ((PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(
-          instance, "vkDestroyDebugUtilsMessengerEXT"))(instance, messenger,
-                                                        nullptr);
-    vkDestroyInstance(instance, nullptr);
+  void releaseBuffer(Buffer &buffer) noexcept {
+    dispose(buffer.map, "buffer_mapping", [&](void *) { vkUnmapMemory(device, buffer.memory); });
+    disposeChild(device, buffer.buffer, "buffer", vkDestroyBuffer);
+    disposeChild(device, buffer.memory, "buffer_memory", vkFreeMemory);
   }
+  void releaseImage(Image &image) noexcept {
+    disposeChild(device, image.view, "image_view", vkDestroyImageView);
+    disposeChild(device, image.image, "image", vkDestroyImage);
+    disposeChild(device, image.memory, "image_memory", vkFreeMemory);
+  }
+  void release() noexcept {
+    if (device) {
+      vkDeviceWaitIdle(device);
+      disposeChild(device, warmCache, "warm_cache", vkDestroyPipelineCache);
+      for (auto p = pipelines.rbegin(); p != pipelines.rend(); ++p)
+        disposeChild(device, *p, "pipeline", vkDestroyPipeline);
+      disposeChild(device, pipelineCache, "pipeline_cache", vkDestroyPipelineCache);
+      disposeChild(device, queries, "queries", vkDestroyQueryPool);
+      disposeChild(device, framebuffer, "framebuffer", vkDestroyFramebuffer);
+      disposeChild(device, loadPass, "render_pass", vkDestroyRenderPass);
+      disposeChild(device, clearPass, "render_pass", vkDestroyRenderPass);
+      disposeChild(device, descriptors, "descriptor_pool", vkDestroyDescriptorPool);
+      disposeChild(device, layout, "pipeline_layout", vkDestroyPipelineLayout);
+      disposeChild(device, setLayout, "set_layout", vkDestroyDescriptorSetLayout);
+      disposeChild(device, sampler, "sampler", vkDestroySampler);
+      releaseImage(depth);
+      releaseImage(color);
+      for (auto b = buffers.rbegin(); b != buffers.rend(); ++b)
+        releaseBuffer(*b);
+      disposeChild(device, fence, "fence", vkDestroyFence);
+      disposeChild(device, pool, "command_pool", vkDestroyCommandPool);
+      dispose(device, "device", [](VkDevice h) { vkDestroyDevice(h, nullptr); });
+    }
+    if (messenger) {
+      auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
+          vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT"));
+      disposeChild(instance, messenger, "debug_messenger", destroy);
+    }
+    dispose(instance, "instance", [](VkInstance h) { vkDestroyInstance(h, nullptr); });
+  }
+  ~Vulkan() { release(); }
 };
+#undef VK_OWN
 uint32_t mipWidth(uint32_t w, uint32_t l) {
   return std::max(1u, (w + (1u << l) - 1) >> l);
 }
@@ -875,9 +964,21 @@ struct Result {
   uint32_t overflow = 0;
   double wallMs = 0;
 };
+
+struct SampleIdentity {
+  const std::string &run;
+  uint32_t frame;
+
+  void write(const char *kind) const {
+    std::cout << ",\"run_id\":\"" << run << "\",\"frame_index\":" << frame
+              << ",\"sample_kind\":\"" << kind << "\"";
+  }
+};
+
 Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
            std::string mode, bool standardAlpha = false,
-           uint32_t capacity = UINT32_MAX, bool measureStatic = false) {
+           uint32_t capacity = UINT32_MAX, bool measureStatic = false,
+           const SampleIdentity *sample = nullptr) {
   auto started = std::chrono::steady_clock::now();
   if (measureStatic && (p.flags != 0 || standardAlpha || capacity != UINT32_MAX ||
                         (mode != "cpu" && mode != "count")))
@@ -1167,13 +1268,19 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
               << ",\"wrap\":\"modulo_only\",\"unit\":\"ticks\",\"ticks\":[";
     for (size_t i = 0; i < 8; ++i)
       std::cout << (i == 0 ? "" : ",") << ts[i].ticks;
-    std::cout << "]}}\n";
+    std::cout << "]}";
+    if (sample)
+      sample->write("gpu_timestamp");
+    std::cout << "}\n";
   }
   Result result;
   if (measureStatic) {
     result.wallMs = std::chrono::duration<double, std::milli>(fenceCompleted - started).count();
     std::cout << "{\"measurement_mode\":\"" << mode
-              << "\",\"host_serialized_frame_ms\":" << result.wallMs << "}\n";
+              << "\",\"host_serialized_frame_ms\":" << result.wallMs;
+    if (sample)
+      sample->write("host_frame");
+    std::cout << "}\n";
     return result;
   }
   result.image.assign((uint8_t *)v.buffers[7].map,
@@ -1257,6 +1364,7 @@ int main(int argc, char **argv) {
     std::string shaders = "build/shaders";
     std::string requestedUUID;
     std::string measurementArm;
+    std::string sampleRun;
     uint32_t measurementFrames = 0;
     uint32_t warmupFrames = 0;
     for (int i = 1; i < argc; i++) {
@@ -1273,6 +1381,12 @@ int main(int argc, char **argv) {
       }
       else if (arg == "--measure-static" && i + 1 < argc)
         measurementArm = argv[++i];
+      else if (arg == "--sample-run-id" && i + 1 < argc) {
+        sampleRun = argv[++i];
+        if (sampleRun.size() != 32 ||
+            sampleRun.find_first_not_of("0123456789abcdef") != std::string::npos)
+          throw std::runtime_error("Sample run ID must be 32 lowercase hexadecimal digits");
+      }
       else if ((arg == "--frames" || arg == "--warmup") && i + 1 < argc) {
         std::string value = argv[++i];
         if (value.empty() || value.size() > 6 ||
@@ -1297,7 +1411,7 @@ int main(int argc, char **argv) {
     }
     if (n != 1000 && n != 10000 && n != 100000)
       throw std::runtime_error("Unsupported workload (no silent downscale)");
-    if (measurementArm.empty() ? measurementFrames != 0 || warmupFrames != 0 :
+    if (measurementArm.empty() ? measurementFrames != 0 || warmupFrames != 0 || !sampleRun.empty() :
         ((measurementArm != "cpu" && measurementArm != "count") ||
          measurementFrames == 0 || measurementFrames > 100000 ||
          warmupFrames > 1000 || !artifactDirectory.empty() || low || requestedUUID.empty()))
@@ -1313,12 +1427,21 @@ int main(int argc, char **argv) {
       p.viewX = .75f;
       auto reference = run(vk, scene, p, "cpu");
       compare(reference, run(vk, scene, p, "count"));
+      if (!sampleRun.empty())
+        std::cout << "{\"measurement_identity\":\"frame-pair-v2\",\"run_id\":\""
+                  << sampleRun << "\",\"warmup_frames\":" << warmupFrames << "}\n";
       std::cout << "{\"phase\":\"warmup\",\"frames\":" << warmupFrames << "}\n";
-      for (uint32_t frame = 0; frame < warmupFrames; ++frame)
-        run(vk, scene, p, measurementArm, false, UINT32_MAX, true);
+      for (uint32_t frame = 0; frame < warmupFrames; ++frame) {
+        SampleIdentity identity{sampleRun, frame};
+        run(vk, scene, p, measurementArm, false, UINT32_MAX, true,
+            sampleRun.empty() ? nullptr : &identity);
+      }
       std::cout << "{\"phase\":\"measurement\",\"frames\":" << measurementFrames << "}\n";
-      for (uint32_t frame = 0; frame < measurementFrames; ++frame)
-        run(vk, scene, p, measurementArm, false, UINT32_MAX, true);
+      for (uint32_t frame = 0; frame < measurementFrames; ++frame) {
+        SampleIdentity identity{sampleRun, warmupFrames + frame};
+        run(vk, scene, p, measurementArm, false, UINT32_MAX, true,
+            sampleRun.empty() ? nullptr : &identity);
+      }
       std::cout << "{\"phase\":\"final_readback\"}\n";
       vk.begin();
       vk.transition(vk.color, VK_IMAGE_ASPECT_COLOR_BIT,

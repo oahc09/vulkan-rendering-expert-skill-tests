@@ -121,6 +121,16 @@ fixed identities, all attempts and failed comparisons. This is a short
 offscreen workload without presentation, asynchronous frame overlap, or
 thermal, energy, and steady-state profiling.
 
+The new runner uses `frame-pair-v2`: a planned run ID and continuous frame
+indices bind the GPU timestamp and host interval for each sample. Untagged
+historical captures can still be read with the original replay rules.
+
+The Windows desktop `init_rollback_probe.cpp` can be compiled in place of
+`main.cpp` with the same Vulkan SDK. Run the probe with a shader directory,
+device UUID and Vulkan Validation Layer enabled. It injects failures after
+successful creates, checks cleanup events, then reruns the offscreen
+CPU/fixed comparison within the same process.
+
 Construction failure exits the CLI; partially created handles may be reclaimed by the
 process/driver, not by the successfully constructed object's destructor. Therefore
 this fixture does not claim long-running allocation-failure recovery/leak acceptance.
