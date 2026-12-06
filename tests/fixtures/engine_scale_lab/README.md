@@ -131,6 +131,11 @@ device UUID and Vulkan Validation Layer enabled. It injects failures after
 successful creates, checks cleanup events, then reruns the offscreen
 CPU/fixed comparison within the same process.
 
+`vulkan_context.h` owns the Vulkan instance, device, command pool, fence and
+serialized queue submission. The lab retains ownership of its buffers, images,
+descriptors and graphics pipelines. On a failed constructor or normal teardown,
+those resources are released before the shared context destroys its roots.
+
 Construction failure exits the CLI; partially created handles may be reclaimed by the
 process/driver, not by the successfully constructed object's destructor. Therefore
 this fixture does not claim long-running allocation-failure recovery/leak acceptance.

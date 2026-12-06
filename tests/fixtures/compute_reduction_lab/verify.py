@@ -15,12 +15,13 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def verify(root):
+def verify(root, binary_name='reduce.exe'):
     plan_path = root / 'plan.json'
     plan = json.loads(plan_path.read_text(encoding='utf-8-sig'))
     require(plan['scope'] == 'V22_14_DESKTOP_INTEGER_REDUCTION' and plan['workgroups'] == [32, 64]
             and plan['segment'] == 128, 'invalid probe scope')
-    require(sha(root / 'reduce.exe') == plan['binary_sha256'] and
+    require(binary_name in ('reduce', 'reduce.exe'), 'invalid archived reduction binary name')
+    require(sha(root / binary_name) == plan['binary_sha256'] and
             sha(root / 'shaders/reduce.comp.spv') == plan['shader_sha256'], 'artifact changed')
     require('SpecId 0' in (root / 'reduce.spvasm').read_text(), 'missing workgroup specialization')
     results = {}

@@ -18,6 +18,7 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 #include "visibility_contract.h"
+#include "vulkan_context.h"
 
 std::string hexDeviceUUID(const uint8_t (&bytes)[VK_UUID_SIZE]) {
   const char hex[] = "0123456789abcdef";
@@ -29,13 +30,6 @@ std::string hexDeviceUUID(const uint8_t (&bytes)[VK_UUID_SIZE]) {
   }
   return result;
 }
-#define VK(call)                                                               \
-  do {                                                                         \
-    VkResult checked_result_ = (call);                                         \
-    if (checked_result_ != VK_SUCCESS)                                         \
-      throw std::runtime_error(std::string(#call) + ": " +                     \
-                               std::to_string(checked_result_));               \
-  } while (0)
 // Runtime errors can leave Vulkan output parameters poisoned. Commit ownership
 // only after a successful call and before running an optional failpoint.
 #define VK_OWN(owner, label, fn, ...)                                           \
@@ -71,10 +65,6 @@ struct Image {
   VkDeviceMemory memory{};
   VkImageView view{};
 };
-struct InitAudit {
-  void (*created)(const char *){};
-  void (*destroyed)(const char *) noexcept{};
-};
 static uint32_t validationErrors = 0;
 static std::string artifactDirectory;
 static uint32_t artifactSequence = 0;
@@ -87,20 +77,11 @@ debug(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
   std::cerr << "VALIDATION: " << data->pMessage << "\n";
   return VK_FALSE;
 }
-struct Vulkan {
-  VkInstance instance{};
-  VkDebugUtilsMessengerEXT messenger{};
-  VkPhysicalDevice physical{};
-  VkDevice device{};
+struct Vulkan : VulkanContext {
   PFN_vkCmdDrawIndirectCount drawIndirectCount{};
-  VkQueue queue{};
-  uint32_t family{};
   VkPhysicalDeviceProperties properties{};
   VkPhysicalDeviceMemoryProperties mem{};
   bool firstInstance{}, mdi{}, countEnabled{}, validation{};
-  VkCommandPool pool{};
-  VkCommandBuffer cb{};
-  VkFence fence{};
   VkDescriptorSetLayout setLayout{};
   VkPipelineLayout layout{};
   VkDescriptorPool descriptors{};
@@ -121,40 +102,16 @@ struct Vulkan {
   uint32_t width = 65, height = 49, levels = 1, n;
   uint64_t allocated = 0;
   std::string shaders;
-  InitAudit initAudit;
   Vulkan(uint32_t size, std::string shaderDir, bool forceLow,
          const std::string &requestedUUID = {},
          std::vector<const char *> instanceExtensions = {}, InitAudit audit = {})
-      : n(size), shaders(std::move(shaderDir)), initAudit(audit) {
+      : VulkanContext(audit), n(size), shaders(std::move(shaderDir)) {
     try {
       initialize(forceLow, requestedUUID, std::move(instanceExtensions));
     } catch (...) {
-      release();
+      releaseResources();
       throw;
     }
-  }
-  Vulkan(const Vulkan &) = delete;
-  Vulkan &operator=(const Vulkan &) = delete;
-
-  void acquired(const char *name) const {
-    if (initAudit.created)
-      initAudit.created(name);
-  }
-
-  template <typename Handle, typename Destroy>
-  void dispose(Handle &handle, const char *name, Destroy destroy) noexcept {
-    if (handle) {
-      destroy(handle);
-      handle = {};
-      if (initAudit.destroyed)
-        initAudit.destroyed(name);
-    }
-  }
-
-  template <typename Parent, typename Handle, typename Destroy>
-  void disposeChild(Parent parent, Handle &handle, const char *name,
-                    Destroy destroy) noexcept {
-    dispose(handle, name, [&](Handle h) { destroy(parent, h, nullptr); });
   }
 
   void initialize(bool forceLow, const std::string &requestedUUID,
@@ -727,21 +684,6 @@ struct Vulkan {
     VK(result);
     return p;
   }
-  void begin() {
-    VK(vkResetCommandBuffer(cb, 0));
-    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    VK(vkBeginCommandBuffer(cb, &bi));
-  }
-  void submit() {
-    VK(vkEndCommandBuffer(cb));
-    VK(vkResetFences(device, 1, &fence));
-    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    si.commandBufferCount = 1;
-    si.pCommandBuffers = &cb;
-    VK(vkQueueSubmit(queue, 1, &si, fence));
-    VK(vkWaitForFences(device, 1, &fence, VK_TRUE, 30'000'000'000ull));
-  }
   void push(Push p) {
     vkCmdPushConstants(cb, layout,
                        VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT,
@@ -812,7 +754,7 @@ struct Vulkan {
     disposeChild(device, image.image, "image", vkDestroyImage);
     disposeChild(device, image.memory, "image_memory", vkFreeMemory);
   }
-  void release() noexcept {
+  void releaseResources() noexcept {
     if (device) {
       vkDeviceWaitIdle(device);
       disposeChild(device, warmCache, "warm_cache", vkDestroyPipelineCache);
@@ -831,18 +773,9 @@ struct Vulkan {
       releaseImage(color);
       for (auto b = buffers.rbegin(); b != buffers.rend(); ++b)
         releaseBuffer(*b);
-      disposeChild(device, fence, "fence", vkDestroyFence);
-      disposeChild(device, pool, "command_pool", vkDestroyCommandPool);
-      dispose(device, "device", [](VkDevice h) { vkDestroyDevice(h, nullptr); });
     }
-    if (messenger) {
-      auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
-          vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT"));
-      disposeChild(instance, messenger, "debug_messenger", destroy);
-    }
-    dispose(instance, "instance", [](VkInstance h) { vkDestroyInstance(h, nullptr); });
   }
-  ~Vulkan() { release(); }
+  ~Vulkan() { releaseResources(); }
 };
 #undef VK_OWN
 uint32_t mipWidth(uint32_t w, uint32_t l) {

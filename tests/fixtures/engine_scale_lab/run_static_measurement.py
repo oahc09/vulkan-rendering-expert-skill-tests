@@ -94,6 +94,20 @@ def inspect_output(path, device, arm, frames, *, run_id=None, warmup_frames=None
     return result
 
 
+def comparison(rounds, threshold):
+    if not rounds or not all(pair[arm]['status'] == 'PASS'
+                             for pair in rounds for arm in ('cpu', 'count')):
+        return {'decision': 'NEEDS_MEASUREMENT'}
+    delta = [pair['count']['host_serialized_frame_ms']['p95'] / pair['cpu']['host_serialized_frame_ms']['p95'] - 1
+             for pair in rounds]
+    decision = 'NEEDS_MEASUREMENT'
+    if any(value > 0 for value in delta):
+        decision = 'KEEP_BASELINE'
+    elif all(value <= -threshold for value in delta):
+        decision = 'BOUNDED_CANDIDATE_ADVANTAGE'
+    return {'relative_p95_delta': delta, 'decision': decision}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', type=Path, required=True)
@@ -165,14 +179,7 @@ def main():
                 os.fsync(journal.fileno())
                 pair[arm] = evidence
             report['rounds'].append(pair)
-    if all(arm['status'] == 'PASS' for pair in report['rounds'] for arm in pair.values()):
-        delta = [pair['count']['host_serialized_frame_ms']['p95'] / pair['cpu']['host_serialized_frame_ms']['p95'] - 1
-                 for pair in report['rounds']]
-        report['relative_p95_delta'] = delta
-        if any(value > 0 for value in delta):
-            report['decision'] = 'KEEP_BASELINE'
-        elif all(value <= -plan['minimum_p95_improvement_fraction'] for value in delta):
-            report['decision'] = 'BOUNDED_CANDIDATE_ADVANTAGE'
+    report.update(comparison(report['rounds'], plan['minimum_p95_improvement_fraction']))
     (args.out / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     print(json.dumps({'decision': report['decision'], 'relative_p95_delta': report.get('relative_p95_delta')}))
     return 0 if 'relative_p95_delta' in report else 1
