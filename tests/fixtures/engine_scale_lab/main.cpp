@@ -877,8 +877,12 @@ struct Result {
 };
 Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
            std::string mode, bool standardAlpha = false,
-           uint32_t capacity = UINT32_MAX) {
+           uint32_t capacity = UINT32_MAX, bool measureStatic = false) {
   auto started = std::chrono::steady_clock::now();
+  if (measureStatic && (p.flags != 0 || standardAlpha || capacity != UINT32_MAX ||
+                        (mode != "cpu" && mode != "count")))
+    throw std::runtime_error("Measurement only supports the calibrated opaque frustum pair");
+  const bool gpu = mode == "fixed" || mode == "count";
   p.capacity = capacity == UINT32_MAX ? v.n : capacity;
   p.level = v.levels - 1;
   p.width = v.width;
@@ -920,7 +924,8 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
   v.push(wall);
   vkCmdDraw(v.cb, 6, 1, 0, 0);
   vkCmdEndRenderPass(v.cb);
-  v.transition(v.depth, VK_IMAGE_ASPECT_DEPTH_BIT,
+  if (!measureStatic) {
+    v.transition(v.depth, VK_IMAGE_ASPECT_DEPTH_BIT,
                VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
@@ -935,11 +940,15 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
   v.barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+  }
   v.stamp(2);
-  v.submit();
-  auto cpuHi =
+  if (!measureStatic)
+    v.submit();
+  const auto cpuHi = measureStatic ? std::vector<float>{} :
       pyramid((float *)v.buffers[8].map, v.width, v.height, p.flags & 8);
-  auto *objects = (Object *)v.buffers[1].map;
+  // Static update.comp copies the input object records unchanged. The CPU arm
+  // uses the same initial records without waiting for a GPU-to-host readback.
+  const auto *objects = measureStatic ? scene.data() : (Object *)v.buffers[1].map;
   if (p.flags & 4) {
     float delta = float(int(p.tick % 7) - 3) * .004f;
     for (uint32_t i = 0; i < v.n; i++) {
@@ -951,22 +960,28 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
         throw std::runtime_error("Particle ping-pong update mismatch");
     }
   }
-  std::vector<Decision> expected(v.n);
+  std::vector<Decision> expected;
   std::vector<uint32_t> expectedIds;
-  for (uint32_t i = 0; i < v.n; i++) {
-    expected[i] = decide(objects[i], p, cpuHi, mode == "none");
-    if (expected[i].visible)
-      expectedIds.push_back(i);
+  if (!measureStatic || !gpu) {
+    expected.resize(v.n);
+    for (uint32_t i = 0; i < v.n; i++) {
+      expected[i] = decide(objects[i], p, cpuHi, mode == "none");
+      if (expected[i].visible)
+        expectedIds.push_back(i);
+    }
   }
-  bool gpu = mode == "fixed" || mode == "count";
   if (gpu && standardAlpha)
     throw std::runtime_error("Order-dependent alpha needs the ordered CPU path");
   bool compact = mode == "count" && v.countEnabled;
+  if (measureStatic && gpu && !compact)
+    throw std::runtime_error("Measurement Count path requires enabled Count and firstInstance");
   if (mode == "count" && !compact)
     std::cout << "{\"fallback\":\"Count unavailable -> fixed slots\"}\n";
-  std::memset(v.buffers[2].map, 0x7f, size_t(v.buffers[2].size));
-  std::memset(v.buffers[4].map, 0xff, size_t(v.buffers[4].size));
-  std::memset(v.buffers[6].map, 0, size_t(v.buffers[6].size));
+  if (!measureStatic) {
+    std::memset(v.buffers[2].map, 0x7f, size_t(v.buffers[2].size));
+    std::memset(v.buffers[4].map, 0xff, size_t(v.buffers[4].size));
+    std::memset(v.buffers[6].map, 0, size_t(v.buffers[6].size));
+  }
   std::array<uint32_t, 3> lodCounts{};
   if (!gpu) {
     auto *ids = (uint32_t *)v.buffers[4].map;
@@ -988,7 +1003,8 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
     for (uint32_t i = 0; i < v.n; i++)
       ((uint32_t *)v.buffers[6].map)[i] = expected[i].lod;
   }
-  v.begin();
+  if (!measureStatic)
+    v.begin();
   v.stamp(3);
   v.barrier(VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_WRITE_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
@@ -1031,7 +1047,14 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
   if (!gpu)
     v.stamp(4);
   v.stamp(5);
-  v.transition(v.depth, VK_IMAGE_ASPECT_DEPTH_BIT,
+  if (measureStatic) {
+    const auto depthStages = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                             VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    v.barrier(depthStages, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+              depthStages, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+  } else {
+    v.transition(v.depth, VK_IMAGE_ASPECT_DEPTH_BIT,
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT,
@@ -1039,6 +1062,7 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
                    VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+  }
   v.barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -1095,7 +1119,8 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
   }
   vkCmdEndRenderPass(v.cb);
   v.stamp(6);
-  v.transition(v.color, VK_IMAGE_ASPECT_COLOR_BIT,
+  if (!measureStatic) {
+    v.transition(v.color, VK_IMAGE_ASPECT_COLOR_BIT,
                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -1104,28 +1129,53 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
   v.copyImage(v.color, VK_IMAGE_ASPECT_COLOR_BIT, v.buffers[7]);
   v.barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+  }
   v.stamp(7);
   v.submit();
+  const auto fenceCompleted = std::chrono::steady_clock::now();
   if (v.timestamps) {
-    uint64_t ts[8]{};
-    VK(vkGetQueryPoolResults(v.device, v.queries, 0, 8, sizeof(ts), ts, 8,
+    struct TimestampSample {
+      uint64_t ticks;
+      uint64_t available;
+    };
+    TimestampSample ts[8]{};
+    VK(vkGetQueryPoolResults(v.device, v.queries, 0, 8, sizeof(ts), ts,
+                             sizeof(TimestampSample),
                              VK_QUERY_RESULT_64_BIT |
-                                 VK_QUERY_RESULT_WAIT_BIT));
+                                 VK_QUERY_RESULT_WITH_AVAILABILITY_BIT));
+    for (const auto &sample : ts)
+      if (!sample.available)
+        throw std::runtime_error("Unavailable timestamp after diagnostic fence");
     double scale = v.properties.limits.timestampPeriod / 1e6;
     uint64_t mask = v.timestampBits == 64
                         ? UINT64_MAX
                         : ((uint64_t(1) << v.timestampBits) - 1);
     auto elapsed = [&](int start, int end) {
-      return ((ts[end] - ts[start]) & mask) * scale;
+      return ((ts[end].ticks - ts[start].ticks) & mask) * scale;
     };
     std::cout << "{\"gpu_timestamps_ms\":{\"update\":" << elapsed(0, 1)
               << ",\"wall_depth_readback\":" << elapsed(1, 2)
               << ",\"hiz\":" << elapsed(3, 4)
               << ",\"cull_finalize\":" << elapsed(4, 5)
               << ",\"draw\":" << elapsed(5, 6)
-              << ",\"readback\":" << elapsed(6, 7) << "}}\n";
+              << ",\"readback\":" << elapsed(6, 7)
+              << "},\"timestamp_source\":{\"clock\":\"vulkan_queue_timestamp\""
+              << ",\"queue_family\":" << v.family << ",\"queue_index\":0"
+              << ",\"valid_bits\":" << v.timestampBits
+              << ",\"period_ns\":" << v.properties.limits.timestampPeriod
+              << ",\"availability\":\"all_available_after_fence\""
+              << ",\"wrap\":\"modulo_only\",\"unit\":\"ticks\",\"ticks\":[";
+    for (size_t i = 0; i < 8; ++i)
+      std::cout << (i == 0 ? "" : ",") << ts[i].ticks;
+    std::cout << "]}}\n";
   }
   Result result;
+  if (measureStatic) {
+    result.wallMs = std::chrono::duration<double, std::milli>(fenceCompleted - started).count();
+    std::cout << "{\"measurement_mode\":\"" << mode
+              << "\",\"host_serialized_frame_ms\":" << result.wallMs << "}\n";
+    return result;
+  }
   result.image.assign((uint8_t *)v.buffers[7].map,
                       (uint8_t *)v.buffers[7].map + v.width * v.height * 4);
   if (gpu) {
@@ -1205,12 +1255,35 @@ int main(int argc, char **argv) {
     uint32_t n = 1000;
     bool low = false;
     std::string shaders = "build/shaders";
+    std::string requestedUUID;
+    std::string measurementArm;
+    uint32_t measurementFrames = 0;
+    uint32_t warmupFrames = 0;
     for (int i = 1; i < argc; i++) {
       std::string arg = argv[i];
       if (arg == "--instances" && i + 1 < argc)
         n = std::stoul(argv[++i]);
       else if (arg == "--shaders" && i + 1 < argc)
         shaders = argv[++i];
+      else if (arg == "--device-uuid" && i + 1 < argc) {
+        requestedUUID = argv[++i];
+        if (requestedUUID.size() != 2 * VK_UUID_SIZE ||
+            requestedUUID.find_first_not_of("0123456789abcdef") != std::string::npos)
+          throw std::runtime_error("Device UUID must be 32 lowercase hexadecimal digits");
+      }
+      else if (arg == "--measure-static" && i + 1 < argc)
+        measurementArm = argv[++i];
+      else if ((arg == "--frames" || arg == "--warmup") && i + 1 < argc) {
+        std::string value = argv[++i];
+        if (value.empty() || value.size() > 6 ||
+            value.find_first_not_of("0123456789") != std::string::npos)
+          throw std::runtime_error("Invalid frame count");
+        auto frames = std::stoul(value);
+        if (arg == "--frames")
+          measurementFrames = frames;
+        else
+          warmupFrames = frames;
+      }
       else if (arg == "--artifacts" && i + 1 < argc) {
         artifactDirectory = argv[++i];
         if (std::filesystem::exists(artifactDirectory))
@@ -1220,15 +1293,52 @@ int main(int argc, char **argv) {
         low = true;
       else
         throw std::runtime_error(
-            "usage: --instances 1000|10000|100000 --shaders DIR --force-low");
+            "usage: --instances 1000|10000|100000 --shaders DIR --force-low --device-uuid HEX");
     }
     if (n != 1000 && n != 10000 && n != 100000)
       throw std::runtime_error("Unsupported workload (no silent downscale)");
-    Vulkan vk(n, shaders, low);
+    if (measurementArm.empty() ? measurementFrames != 0 || warmupFrames != 0 :
+        ((measurementArm != "cpu" && measurementArm != "count") ||
+         measurementFrames == 0 || measurementFrames > 100000 ||
+         warmupFrames > 1000 || !artifactDirectory.empty() || low || requestedUUID.empty()))
+      throw std::runtime_error("Invalid serialized measurement configuration");
+    Vulkan vk(n, shaders, low, requestedUUID);
     auto scene = makeScene(n, 0x5eed);
     Push p{};
     p.zoom = 1;
     p.tick = 1;
+    if (!measurementArm.empty()) {
+      if (!vk.countEnabled || !vk.timestamps)
+        throw std::runtime_error("Measurement requires Count and queue timestamps");
+      p.viewX = .75f;
+      auto reference = run(vk, scene, p, "cpu");
+      compare(reference, run(vk, scene, p, "count"));
+      std::cout << "{\"phase\":\"warmup\",\"frames\":" << warmupFrames << "}\n";
+      for (uint32_t frame = 0; frame < warmupFrames; ++frame)
+        run(vk, scene, p, measurementArm, false, UINT32_MAX, true);
+      std::cout << "{\"phase\":\"measurement\",\"frames\":" << measurementFrames << "}\n";
+      for (uint32_t frame = 0; frame < measurementFrames; ++frame)
+        run(vk, scene, p, measurementArm, false, UINT32_MAX, true);
+      std::cout << "{\"phase\":\"final_readback\"}\n";
+      vk.begin();
+      vk.transition(vk.color, VK_IMAGE_ASPECT_COLOR_BIT,
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+      vk.copyImage(vk.color, VK_IMAGE_ASPECT_COLOR_BIT, vk.buffers[7]);
+      vk.barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                 VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+      vk.submit();
+      if (std::memcmp(vk.buffers[7].map, reference.image.data(), reference.image.size()) != 0)
+        throw std::runtime_error("Measurement final image differs from diagnostic reference");
+      if (validationErrors)
+        throw std::runtime_error("Validation errors=" + std::to_string(validationErrors));
+      std::cout << "{\"status\":\"PASS\",\"scope\":\"serialized_static_offscreen_measurement\","
+                   "\"final_image_compare\":\"PASS\"}\n";
+      return 0;
+    }
     for (float view : {0.f, .75f, 1.8f, 2.5f}) {
       p.viewX = view;
       p.zoom = view == 0.f ? .8f : 1.f;

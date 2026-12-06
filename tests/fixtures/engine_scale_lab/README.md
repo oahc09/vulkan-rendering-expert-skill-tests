@@ -27,6 +27,8 @@ Without this flag output still validates readbacks, but raw images are not persi
 Validation is enabled if `VK_LAYER_KHRONOS_validation` exists; layer presence is recorded.
 Set `VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT` for
 synchronization validation. Missing layers are not silently called validation PASS.
+Use `--device-uuid` with a 32-character lowercase hex Vulkan device UUID to
+select a specific adapter. Missing or ambiguous matches stop before creating a device.
 Fixture creation explicitly gates graphics+compute, descriptor/storage/workgroup
 limits, coherent host-visible storage, D32 sampled depth and RGBA8 attachment support.
 The fixture's Vulkan 1.2/coherent-memory/descriptor limits are not engine requirements.
@@ -93,10 +95,31 @@ Timestamps require selected-queue `timestampValidBits` and use its wrap mask and
 validation, depth/image/ID readbacks and CPU reference work are included. Mixed-path
 p50/p95/p99 in the runner are diagnostic only, not a fair speed comparison. No sustained
 thermal/latency/mobile gain, bandwidth/overdraw counter, or 60-FPS claim is made.
-Separate no-readback production profiling remains NOT RUN. Mesh/task, async queues,
+The bounded serialized measurement below omits per-frame image and ID
+readbacks. Production profiling remains NOT RUN. Mesh/task, async queues,
 Pipeline Binary/GPL native execution, perspective/MSAA/alpha-test occluders, arbitrary
 animation/NaN geometry rasterization, compressed texture transcode and simultaneous
 multi-output destruction are NOT RUN. Evidence from this fixture cannot certify them.
+
+## Serialized static offscreen measurement
+
+```sh
+python run_static_measurement.py --build /path/to/build --out /fresh/output \
+  --device-uuid <32-hex-digits> --instances 10000 --frames 2000 --warmup 64
+```
+
+The runner preregisters three fresh-process CPU instancing / GPU Count pairs
+with alternating order. Both arms use the same opaque frustum scene. Each
+attempt first calibrates image and visibility with the diagnostic path.
+Measurement omits per-frame depth and color copies and GPU ID-oracle reads.
+The CPU arm still computes its visibility list. After the measurement interval
+a final image readback must exactly match the diagnostic reference.
+
+The reported host interval runs from CPU preparation through one frame fence.
+GPU intervals come from same-queue timestamps. The runner preserves raw output,
+fixed identities, all attempts and failed comparisons. This is a short
+offscreen workload without presentation, asynchronous frame overlap, or
+thermal, energy, and steady-state profiling.
 
 Construction failure exits the CLI; partially created handles may be reclaimed by the
 process/driver, not by the successfully constructed object's destructor. Therefore
