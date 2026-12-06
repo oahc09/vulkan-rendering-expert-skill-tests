@@ -1,0 +1,16 @@
+{
+  "skill_sha": "7fd4c0c025c7767766ac856644a12c92320f5df4",
+  "skill_tree": "f84ed1a64b5a52aa6c891b089bd11a685cb34b73",
+  "skill_version": "1.0.21",
+  "tests_baseline": "6e6703be224f912482f49b5ccad9e53abeb20633",
+  "plan_sha256": "b28086a1c1b5d390ad5826c10740fbced15a7e5d3efb5628922147d0a6fa955b",
+  "task_registry_sha256": "9d908797e07a77910e778f1ab8e513e949a0fcf4de83b3f12302946561506c55",
+  "release_status": "BLOCKED",
+  "package_file_limit": 200,
+  "package_files": 200,
+  "package_manifest_sha256": "b3b67a12288916f4145894e00940857a63749362e860643631028be3c7a46a8e",
+  "candidate_scope": "v1.0.22-r2-a",
+  "r2_plan_sha256": "7776d8a73d9a77b21e5fd77c851214b0d71ece018c06c9cc5188544a5472a95d",
+  "v22_task_registry_sha256": "226201dbf1171c663f75e5c05d389f5c98fac8f067d6aa9d6b2c29394e55ac36",
+  "evidence_index_sha256": "1841ba7017a5b00c807a62297eaae6a763e39e7b21ced509c490a7d41143279f"
+}
