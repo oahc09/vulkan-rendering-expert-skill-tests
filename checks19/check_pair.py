@@ -16,13 +16,17 @@ PAIRS = {
     "v1.0.22-r2-a": "coverage/v1.0.22/r2-a-pair.json",
     "v1.0.22-r2-04": "coverage/v1.0.22/r2-04-pair.json",
     "v1.0.22-r2-closeout": "coverage/v1.0.22/r2-closeout-pair.json",
+    "v1.0.22-r2-final": "coverage/v1.0.22/r2-final-pair.json",
 }
 V21 = "current-v1.0.21"
 R2_A = "v1.0.22-r2-a"
 R2_04 = "v1.0.22-r2-04"
 R2_CLOSEOUT = "v1.0.22-r2-closeout"
-R2_PAIRS = {R2_A, R2_04, R2_CLOSEOUT}
+R2_FINAL = "v1.0.22-r2-final"
+R2_PAIRS = {R2_A, R2_04, R2_CLOSEOUT, R2_FINAL}
 V21_FORMAT_PAIRS = {V21, *R2_PAIRS}
+# Expected Skill version per candidate pair; historical pairs keep 1.0.21.
+PAIR_SKILL_VERSION = {pair: "1.0.21" for pair in V21_FORMAT_PAIRS} | {R2_FINAL: "1.0.22"}
 CANDIDATE_PAIRS = {"current-v1.0.20", *V21_FORMAT_PAIRS}
 G0_SKILL = "acd49f98d1243d8ebac6e8194848194d47e470a5"
 G0_TESTS = "80a4f650ceebf182f9f83739e4cd76d1788b79fe"
@@ -38,6 +42,14 @@ R2_INPUTS = {
 def r2_inputs(pair):
     if pair == R2_CLOSEOUT:
         return R2_INPUTS | {"closeout_evidence_index_sha256": "coverage/v1.0.22/evidence-index-r2-closeout.json"}
+    if pair == R2_FINAL:
+        # Frozen historical inputs stay pinned; final settlement files are
+        # additive so old pair identities are never overwritten.
+        return R2_INPUTS | {
+            "closeout_evidence_index_sha256": "coverage/v1.0.22/evidence-index-r2-closeout.json",
+            "final_verification_matrix_sha256": "coverage/v1.0.22/verification-matrix-r2-final.json",
+            "final_evidence_index_sha256": "coverage/v1.0.22/evidence-index-r2-final.json",
+        }
     return R2_INPUTS
 
 
@@ -75,8 +87,8 @@ def validate_pair(pair, config):
                 and 0 < config["package_files"] <= config["package_file_limit"],
                 "invalid exact package size or budget")
     if pair in V21_FORMAT_PAIRS:
-        require(config["skill_version"] == "1.0.21" and config["package_file_limit"] == 200,
-                "v1.0.21 requires its own version and 200-file budget")
+        require(config["skill_version"] == PAIR_SKILL_VERSION[pair] and config["package_file_limit"] == 200,
+                f"{pair} requires Skill version {PAIR_SKILL_VERSION[pair]} and 200-file budget")
         require(hex_pin(config["skill_tree"], 40) and hex_pin(config["tests_baseline"], 40),
                 "expected exact Skill tree and Tests base pins")
         require(config["plan_sha256"] == FROZEN_PLAN and config["task_registry_sha256"] == FROZEN_TASKS,
@@ -148,7 +160,7 @@ def prepare_v21(skill, pair=V21):
             "candidate audit or inventory mismatch")
     canonical = json.dumps(sorted(files, key=lambda row: row["path"]),
                            sort_keys=True, separators=(",", ":")).encode()
-    config = dict(skill_sha=skill_before[0], skill_tree=skill_before[1], skill_version="1.0.21",
+    config = dict(skill_sha=skill_before[0], skill_tree=skill_before[1], skill_version=PAIR_SKILL_VERSION[pair],
                   tests_baseline=tests_before[0], plan_sha256=FROZEN_PLAN, task_registry_sha256=FROZEN_TASKS,
                   release_status="BLOCKED", package_file_limit=200, package_files=count,
                   package_manifest_sha256=hashlib.sha256(canonical).hexdigest())
@@ -168,11 +180,13 @@ def main():
     parser.add_argument("--resolve", action="store_true")
     parser.add_argument("--prepare-v21", action="store_true", help="print a clean candidate pin for review")
     parser.add_argument("--prepare-r2-a", action="store_true", help="print the R2 A candidate pin")
+    parser.add_argument("--prepare-r2-final", action="store_true", help="print the R2 final candidate pin")
     parser.add_argument("--pair", choices=PAIRS, default="historical-v1.0.19")
     args = parser.parse_args()
-    if args.prepare_v21 or args.prepare_r2_a:
-        expected = R2_A if args.prepare_r2_a else V21
-        if args.resolve or not args.skill or args.pair != expected or (args.prepare_v21 and args.prepare_r2_a):
+    if args.prepare_v21 or args.prepare_r2_a or args.prepare_r2_final:
+        expected = R2_FINAL if args.prepare_r2_final else R2_A if args.prepare_r2_a else V21
+        if args.resolve or not args.skill or args.pair != expected or sum(
+                (args.prepare_v21, args.prepare_r2_a, args.prepare_r2_final)) > 1:
             parser.error(f"preparation requires --skill and --pair {expected}")
         try:
             print(json.dumps(prepare_v21(args.skill.resolve(), expected), indent=2))

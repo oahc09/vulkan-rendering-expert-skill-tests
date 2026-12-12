@@ -108,3 +108,46 @@ def test_identified_measurement_rejects_corrupted_sample_identity(model, tmp_pat
     write(log, rows)
     with pytest.raises(ValueError, match='identity'):
         model.inspect_output(log, 'a' * 32, 'cpu', 2, run_id='b' * 32, warmup_frames=1)
+
+
+def test_static_rejects_gpu_span_longer_than_host_window(model, tmp_path):
+    rows = capture()
+    capability = rows[0]['capability_snapshot']
+    capability.update(timestamp_valid_bits=32)
+    source = rows[4]['timestamp_source']
+    source.update(valid_bits=32, ticks=[8, 9, 10, 11, 12, 13, 14, 1])
+    rows[4]['gpu_timestamps_ms'] = dict(
+        update=1e-6, wall_depth_readback=1e-6, hiz=1e-6,
+        cull_finalize=1e-6, draw=1e-6, readback=4294967283e-6)
+    # Host window is 2 ms; the 4,294,967,289 ns span cannot fit inside it.
+    log = tmp_path / 'out'
+    write(log, rows)
+    with pytest.raises(ValueError, match='IMPLAUSIBLE_INTERVAL'):
+        model.inspect_output(log, 'a' * 32, 'cpu', 1)
+
+
+@pytest.mark.parametrize('defect', [None, 'still_enabled', 'selection_mismatch',
+                                    'first_instance_keeps_count'])
+def test_single_feature_disable_is_verified(model, tmp_path, defect):
+    rows = capture()
+    capability = rows[0]['capability_snapshot']
+    disabled = ['multiDrawIndirect']
+    enabled = dict(firstInstance=1, multiDrawIndirect=0, drawIndirectCount=1)
+    if defect == 'still_enabled':
+        enabled['multiDrawIndirect'] = 1
+    elif defect == 'selection_mismatch':
+        disabled = ['drawIndirectCount']
+    elif defect == 'first_instance_keeps_count':
+        disabled = ['firstInstance']
+        enabled = dict(firstInstance=0, multiDrawIndirect=1, drawIndirectCount=1)
+    capability.update(disabled_features=disabled, enabled=enabled)
+    log = tmp_path / 'out'
+    write(log, rows)
+    if defect:
+        with pytest.raises(ValueError, match='disabled'):
+            model.inspect_output(log, 'a' * 32, 'cpu', 1,
+                                 disabled_features=tuple(disabled))
+    else:
+        result = model.inspect_output(log, 'a' * 32, 'cpu', 1,
+                                      disabled_features=('multiDrawIndirect',))
+        assert result['gpu_queue_interval_ms']['p95'] == 7e-6

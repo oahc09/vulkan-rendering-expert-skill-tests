@@ -2,6 +2,7 @@
 #include "../engine_scale_lab/vulkan_context.h"
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -42,7 +43,7 @@ struct Lab : VulkanContext {
   VkFramebuffer producerFrame{}, consumerFrame{};
   VkPipeline producer{}, consumer{};
   VkQueryPool query{};
-  bool inputSupported{}, input{}, keepIntermediate{};
+  bool inputSupported{}, input{}, keepIntermediate{}, creationFallback{};
 
   Lab(const std::string &uuid, const std::filesystem::path &shaders, const std::string &mode) {
     try {
@@ -61,30 +62,52 @@ struct Lab : VulkanContext {
         throw std::runtime_error("BLOCKED: Vulkan 1.2 and RGBA8 attachment usage required");
       createDevice();
       createSubmissionObjects();
-      createImage(source, sourceUsage);
-      createImage(output, outputUsage);
-      createReadback();
-      createDescriptors();
-      if (input) {
-        producerPass = makePass(true, false);
-        producerFrame = makeFrame(producerPass, {source.view, output.view});
-      } else {
-        producerPass = makePass(false, false);
-        producerFrame = makeFrame(producerPass, {source.view});
-        consumerPass = makePass(false, true);
-        consumerFrame = makeFrame(consumerPass, {output.view});
+      try {
+        createPath(shaders);
+      } catch (...) {
+        if (!input)
+          throw;
+        // Creation-time failure of the input-attachment path falls back to
+        // the sampled path; the capability-layer decision is unchanged and
+        // the fallback is reported in the info row, never silent.
+        release();
+        input = false;
+        keepIntermediate = true;
+        creationFallback = true;
+        createPath(shaders);
       }
-      producer = makePipeline(shaders, "producer.spv", producerPass, 0);
-      consumer = makePipeline(shaders, input ? "input.spv" : "sampled.spv",
-                              input ? producerPass : consumerPass, input ? 1 : 0);
-      VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-      info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-      info.queryCount = 2;
-      VK_OWN(query, "timestamps", vkCreateQueryPool, device, &info, nullptr);
     } catch (...) {
       release();
       throw;
     }
+  }
+
+  void createPath(const std::filesystem::path &shaders) {
+    const auto sourceUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                             (input ? VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT
+                                    : VK_IMAGE_USAGE_SAMPLED_BIT);
+    const auto outputUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                             VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    createImage(source, sourceUsage);
+    createImage(output, outputUsage);
+    createReadback();
+    createDescriptors();
+    if (input) {
+      producerPass = makePass(true, false);
+      producerFrame = makeFrame(producerPass, {source.view, output.view});
+    } else {
+      producerPass = makePass(false, false);
+      producerFrame = makeFrame(producerPass, {source.view});
+      consumerPass = makePass(false, true);
+      consumerFrame = makeFrame(consumerPass, {output.view});
+    }
+    producer = makePipeline(shaders, "producer.spv", producerPass, 0);
+    consumer = makePipeline(shaders, input ? "input.spv" : "sampled.spv",
+                            input ? producerPass : consumerPass, input ? 1 : 0);
+    VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    info.queryCount = 2;
+    VK_OWN(query, "timestamps", vkCreateQueryPool, device, &info, nullptr);
   }
 
   bool supportsImage(VkImageUsageFlags usage) const {
@@ -315,7 +338,7 @@ struct Lab : VulkanContext {
     vkCmdBeginRenderPass(cb, &info, VK_SUBPASS_CONTENTS_INLINE);
   }
 
-  void draw(bool validatePixels, bool negative) {
+  void draw(bool validatePixels, bool negative, unsigned long frameIndex = 0) {
     begin();
     vkCmdResetQueryPool(cb, query, 0, 2);
     vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, query, 0);
@@ -344,7 +367,11 @@ struct Lab : VulkanContext {
       vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier,
                            0, nullptr, 0, nullptr);
     }
+    // The host window encloses submission through the observed fence
+    // completion; the runner rejects GPU intervals longer than it.
+    const auto hostStart = std::chrono::steady_clock::now();
     submit();
+    const auto hostEnd = std::chrono::steady_clock::now();
     if (validatePixels) {
       const auto *pixels = static_cast<const uint8_t *>(mapped);
       for (uint32_t y = 0; y < Extent.height; ++y)
@@ -361,14 +388,23 @@ struct Lab : VulkanContext {
                                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT));
       if (!observed[1] || !observed[3])
         throw std::runtime_error("unavailable timestamp after fence");
-      std::cout << "{\"ticks\":[" << observed[0] << ',' << observed[2] << "]}\n";
+      const auto hostNs = [](std::chrono::steady_clock::time_point time) {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                   time.time_since_epoch())
+            .count();
+      };
+      std::cout << "{\"frame_index\":" << frameIndex
+                << ",\"ticks\":[" << observed[0] << ',' << observed[2]
+                << "],\"available\":[" << observed[1] << ',' << observed[3]
+                << "],\"host_start_ns\":" << hostNs(hostStart)
+                << ",\"host_end_ns\":" << hostNs(hostEnd) << "}\n";
     }
   }
 
   void release() noexcept {
     if (!device) return;
     vkDeviceWaitIdle(device);
-    if (mapped) vkUnmapMemory(device, readMemory);
+    if (mapped) { vkUnmapMemory(device, readMemory); mapped = nullptr; }
     disposeChild(device, query, "timestamps", vkDestroyQueryPool);
     disposeChild(device, consumer, "consumer pipeline", vkDestroyPipeline);
     disposeChild(device, producer, "producer pipeline", vkDestroyPipeline);
@@ -377,6 +413,7 @@ struct Lab : VulkanContext {
     disposeChild(device, consumerPass, "consumer render pass", vkDestroyRenderPass);
     disposeChild(device, producerPass, "producer render pass", vkDestroyRenderPass);
     disposeChild(device, descriptors, "descriptor pool", vkDestroyDescriptorPool);
+    set = {};
     disposeChild(device, sampler, "sampler", vkDestroySampler);
     disposeChild(device, layout, "pipeline layout", vkDestroyPipelineLayout);
     disposeChild(device, setLayout, "descriptor layout", vkDestroyDescriptorSetLayout);
@@ -394,31 +431,45 @@ struct Lab : VulkanContext {
 
 int main(int argc, char **argv) {
   try {
-    if (argc < 5 || argc > 6)
-      throw std::runtime_error("usage: tile_probe SHADERS UUID sampled|auto|input-store|force-fallback FRAMES [wrong-reference]");
+    if (argc < 5 || argc > 7)
+      throw std::runtime_error("usage: tile_probe SHADERS UUID sampled|auto|input-store|force-fallback FRAMES [wrong-reference] [RUN_ID]");
     const std::string uuid = argv[2];
     const std::string mode = argv[3];
     const std::string number = argv[4];
+    bool wrongReference = false;
+    std::string runId;
+    for (int i = 5; i < argc; ++i) {
+      const std::string extra = argv[i];
+      if (extra == "wrong-reference" && !wrongReference)
+        wrongReference = true;
+      else if (runId.empty() && extra.size() == VK_UUID_SIZE * 2 &&
+               extra.find_first_not_of("0123456789abcdef") == std::string::npos)
+        runId = extra;
+      else
+        throw std::runtime_error("invalid probe configuration");
+    }
     if (uuid.size() != VK_UUID_SIZE * 2 || uuid.find_first_not_of("0123456789abcdef") != std::string::npos ||
         (mode != "sampled" && mode != "auto" && mode != "input-store" && mode != "force-fallback") ||
         number.empty() || number.size() > 5 ||
-        number.find_first_not_of("0123456789") != std::string::npos ||
-        (argc == 6 && std::string(argv[5]) != "wrong-reference"))
+        number.find_first_not_of("0123456789") != std::string::npos)
       throw std::runtime_error("invalid probe configuration");
     const auto frames = std::stoul(number);
     {
       Lab lab(uuid, argv[1], mode);
       std::cout << "{\"device_uuid\":\"" << uuid << "\",\"driver_version\":" << lab.properties.driverVersion
-                << ",\"queue_family\":" << lab.family << ",\"validation\":" << lab.validation
+                << ",\"queue_family\":" << lab.family << ",\"queue_index\":0"
+                << ",\"validation\":" << lab.validation
                 << ",\"input_supported\":" << lab.inputSupported << ",\"selected\":\""
                 << (lab.input ? "input_attachment" : "sampled_image")
                 << "\",\"intermediate_store\":\"" << (lab.keepIntermediate ? "STORE" : "DONT_CARE")
                 << "\",\"fallback\":" << (mode != "sampled" && !lab.input)
+                << ",\"creation_fallback\":" << lab.creationFallback
+                << (runId.empty() ? "" : ",\"run_id\":\"" + runId + "\"")
                 << ",\"timestamp_valid_bits\":" << lab.queueProperties.timestampValidBits
                 << ",\"timestamp_period_ns\":" << lab.properties.limits.timestampPeriod << "}\n";
-      lab.draw(true, argc == 6);
+      lab.draw(true, wrongReference);
       for (unsigned long i = 0; i < frames; ++i)
-        lab.draw(false, false);
+        lab.draw(false, false, i);
       if (frames) lab.draw(true, false);
     }
     if (validationErrors)

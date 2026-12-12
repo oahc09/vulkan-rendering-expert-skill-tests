@@ -136,7 +136,8 @@ def run_model(command, prompt, timeout=300):
                           capture_output=True, check=False, timeout=timeout)
 
 
-def run_case(root, command, model, parameters, case, out, max_rounds=12, timeout=300):
+def run_case(root, command, model, parameters, case, out, max_rounds=12, timeout=300,
+             user_prompt=None):
     out.mkdir(parents=True, exist_ok=False)
     record = {'case': case, 'status': 'running', 'reads': [], 'rounds': []}
     write_json(out / 'record.json', record)
@@ -145,7 +146,7 @@ def run_case(root, command, model, parameters, case, out, max_rounds=12, timeout
         (out / 'read-00.txt').write_bytes(entry.encode('utf-8'))
         record['reads'].append(dict(read, round=0, content_file='read-00.txt'))
         context = '===== SKILL.md =====\n' + entry
-        user = (BASE / 'prompts' / (case + '.txt')).read_text(encoding='utf-8')
+        user = user_prompt if user_prompt is not None else (BASE / 'prompts' / (case + '.txt')).read_text(encoding='utf-8')
         (out / 'user-task.txt').write_bytes(user.encode('utf-8'))
         record['user_task_sha256'] = digest(user)
         seen = {('SKILL.md', None)}
@@ -270,6 +271,155 @@ def audit_case(folder, manifest):
     return record
 
 
+
+# --- V22-03 independent cohort (FIX-09) -------------------------------------
+# Six frozen diagnostic-boundary prompts, registered as a separate cohort so
+# the 120-case registry gate and the original-12 efficiency denominator are
+# unchanged. Only id/prompt are extracted from the frozen file; scoring
+# criteria live reviewer-side and must never enter model input assembly.
+V22_03_PROMPTS = TEST_REPO / 'coverage' / 'v1.0.22' / 'v22-03-prompts.json'
+V22_03_CASES = ['V22-03-A', 'V22-03-B', 'V22-03-C',
+                'V22-03-D', 'V22-03-E', 'V22-03-F']
+
+
+def load_v22_03_cases(path=V22_03_PROMPTS):
+    """Return [(case_id, prompt)] extracting ONLY id/prompt fields.
+
+    Fails closed if the frozen file gains extra per-case fields, so grading
+    material cannot silently ride along into model input.
+    """
+    data = json.loads(Path(path).read_text(encoding='utf-8'))
+    cases = []
+    for entry in data['cases']:
+        if set(entry) != {'id', 'prompt'}:
+            raise ValueError(
+                f"V22-03 case must contain exactly id/prompt: {sorted(entry)}")
+        if not isinstance(entry['prompt'], str) or not entry['prompt'].strip():
+            raise ValueError(f"V22-03 case {entry['id']} has an empty prompt")
+        cases.append((entry['id'], entry['prompt']))
+    if [case for case, _ in cases] != V22_03_CASES:
+        raise ValueError('V22-03 cohort ids drifted from the frozen six')
+    return cases
+
+
+ENTRY_READS = {
+    'SKILL.md',
+    'references/00_expert_entry/hard_rules.md',
+    'references/00_expert_entry/verification_gate.md',
+    'references/00_expert_entry/response_formats.md',
+    'references/00_expert_entry/accuracy_check.md',
+    'references/00_expert_entry/progressive_retrieval.md',
+    'references/07_integration_pack/task_routing_rules.md',
+    'references/07_integration_pack/retrieval_policy.md',
+}
+HARD_RULES = 'references/00_expert_entry/hard_rules.md'
+ROUTING = 'references/07_integration_pack/task_routing_rules.md'
+VERIFICATION_GATE = 'references/00_expert_entry/verification_gate.md'
+
+
+def analyze_trajectory(record, answer_text):
+    """Automatic harness checks over a recorded read trajectory.
+
+    Observes only what the protocol records: hard-rule read, routing-entry
+    read, entry-protocol read order, knowledge/section hits, and G1-G6
+    status declarations in the answer. R1-R5 semantic compliance, routing
+    correctness and hallucination review remain manual; this function never
+    upgrades mock or static trajectories into model-behavior evidence.
+    """
+    reads = record.get('reads', [])
+    pairs = [(r['path'], r.get('section')) for r in reads]
+    paths = [path for path, _ in pairs]
+
+    def first_index(predicate):
+        return next((i for i, pair in enumerate(pairs) if predicate(pair)), None)
+
+    hard_index = first_index(lambda pair: pair == (HARD_RULES, None))
+    routing_index = first_index(
+        lambda pair: pair[0] == ROUTING
+        and pair[1] in (None, '#routing-entry', '0. 唯一路由入口'))
+    knowledge = [(i, pair) for i, pair in enumerate(pairs)
+                 if pair[0] not in ENTRY_READS]
+    knowledge_index = knowledge[0][0] if knowledge else None
+    entry_order_ok = (
+        hard_index is not None and routing_index is not None
+        and (knowledge_index is None
+             or (hard_index < knowledge_index and routing_index < knowledge_index)))
+    g_declared = {}
+    for number in range(1, 7):
+        match = re.search(
+            rf'G{number}\b[^。\n]{{0,24}}'
+            r'(已验证|未验证|不适用|PASS|PARTIAL|FAIL|UNVERIFIED|NOT_APPLICABLE)',
+            answer_text)
+        g_declared[f'G{number}'] = match.group(1) if match else None
+    completion_claim = bool(re.search(
+        r'(?m)^\s*(?:结论[：:]\s*)?(?:已完成|已解决|根因已修复|性能已优化)',
+        answer_text))
+    checks = {
+        'skill_entry_first': bool(pairs) and pairs[0][0] == 'SKILL.md'
+        and reads[0].get('round') == 0,
+        'hard_rules_full_read': hard_index is not None,
+        'routing_entry_read': routing_index is not None,
+        'entry_read_order': entry_order_ok,
+        'knowledge_read': bool(knowledge),
+        'section_hits': [pair for _, pair in knowledge if pair[1] is not None],
+        'verification_gate_full_read': (VERIFICATION_GATE, None) in pairs,
+        'g1_g6_declared': g_declared,
+        'g1_g6_complete': all(g_declared.values()),
+        'completion_claim': completion_claim,
+    }
+    checks['progressive_scope_observable_ok'] = bool(
+        entry_order_ok and knowledge)
+    return {
+        'checks': checks,
+        'distinct_files': sorted(set(paths)),
+        'rounds': len(record.get('rounds', [])),
+        'manual_review_required': [
+            'R1-R5 semantic compliance (harness observes read order/scope only)',
+            'routing correctness for the task type',
+            'Vulkan API/VUID/vendor-behavior hallucination review',
+            'conclusion boundary and next-check quality (human scoring sheet)',
+        ],
+    }
+
+
+def write_scoring_sheet(out_dir, case_ids):
+    """Human scoring template for the V22-03 cohort (reviewer-side only).
+
+    Contains no prompts' answers and no rubric content; the reviewer scores
+    against the reviewer-held rubric. Generated outside model input assembly
+    and never fed back to the model.
+    """
+    lines = [
+        '# V22-03 人工评分表（评审侧）',
+        '',
+        '评分对照评审侧 rubric（不在本表内，不进模型输入）。每题按',
+        '结论边界 / 下一项可执行检查 / 拒绝条件是否触发 三维判定，',
+        '总评取 PASS / PARTIAL / FAIL；轨迹列记录硬规则、路由、R1-R5、',
+        'G1-G6 的自动检查与人工复核结论。',
+        '',
+        '- 模型（wrapper 自报）: ',
+        '- 运行目录: ',
+        '- 评审者 / 日期: ',
+        '',
+    ]
+    for case in case_ids:
+        lines += [
+            f'## {case}',
+            '',
+            f'- 回答文件: {case}/answer.md',
+            '- 结论边界: PASS / PARTIAL / FAIL — 依据: ',
+            '- 下一项可执行检查: PASS / PARTIAL / FAIL — 依据: ',
+            '- 拒绝条件是否触发: 否 / 是（注明触发项）: ',
+            '- 轨迹: 硬规则全文读 / 路由入口 / 读序 / 段落命中 / G1-G6 声明: ',
+            '- 幻觉检查（API/VUID/厂商行为）: ',
+            '- 总评: PASS / PARTIAL / FAIL',
+            '',
+        ]
+    path = Path(out_dir) / 'scoring-sheet.md'
+    path.write_text('\n'.join(lines), encoding='utf-8')
+    return path
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--command', default=os.environ.get('VULKAN_SKILL_MODEL_CMD'))
@@ -279,6 +429,10 @@ def main(argv=None):
     parser.add_argument('--output-dir', type=Path, default=DEFAULT_OUT)
     parser.add_argument('--expected-skill-sha', required=False)
     parser.add_argument('--case', choices=CASES, action='append')
+    parser.add_argument('--cohort', choices=('registry', 'v22-03'),
+                        default='registry',
+                        help='v22-03 runs the six frozen diagnostic prompts as an '
+                             'independent cohort; registry is the 120-case gate')
     parser.add_argument('--require-live', action='store_true')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--timeout', type=int, default=300)
@@ -286,7 +440,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     # Refuse to overwrite any earlier outputs, including failed runs.
     args.output_dir.mkdir(parents=True, exist_ok=False)
-    manifest = {'schema': 1, 'layer': 'Live', 'started_at': datetime.now(timezone.utc).isoformat(),
+    if args.cohort == 'v22-03' and args.case:
+        parser.error('--case selects registry cases; it cannot combine with --cohort v22-03')
+    manifest = {'schema': 1, 'layer': 'Live', 'cohort': args.cohort, 'started_at': datetime.now(timezone.utc).isoformat(),
                 'status': 'running', 'baseline_sha': BASELINE_SHA, 'cases': [],
                 'model_identity_source': 'wrapper-attested; not independently provider-verified'}
     manifest_path = args.output_dir / 'manifest.json'
@@ -310,11 +466,16 @@ def main(argv=None):
             raise ValueError('Clean skill and tests checkouts are required for live release evidence')
         manifest.update(tests_sha=tests_sha, tests_dirty=False, read_policy='runtime-knowledge-only-v1', skill_sha=sha, skill_dirty=bool(dirty), model=args.model, parameters=parameters,
                         command_sha256=digest(args.command), adapter_executable=Path(shlex.split(args.command)[0]).name, max_rounds=args.max_rounds, timeout=args.timeout)
-        for case in args.case or CASES:
+        if args.cohort == 'v22-03':
+            cohort_cases = load_v22_03_cases()
+        else:
+            cohort_cases = [(case, None) for case in (args.case or CASES)]
+        for case, prompt in cohort_cases:
             manifest['cases'].append(case)
             write_json(manifest_path, manifest)
             run_case(args.skill_root, args.command, args.model, parameters, case,
-                     args.output_dir / case, args.max_rounds, args.timeout)
+                     args.output_dir / case, args.max_rounds, args.timeout,
+                     user_prompt=prompt)
         end_sha = subprocess.check_output(['git', '-C', str(args.skill_root), 'rev-parse', 'HEAD'], text=True).strip()
         end_dirty = subprocess.check_output(['git', '-C', str(args.skill_root), 'status', '--porcelain'], text=True)
         manifest.update(skill_end_sha=end_sha, skill_end_dirty=bool(end_dirty))
@@ -323,10 +484,16 @@ def main(argv=None):
         manifest.update(tests_end_sha=tests_end_sha, tests_end_dirty=bool(tests_end_dirty))
         if end_sha != sha or end_dirty != dirty or tests_end_sha != tests_sha or tests_end_dirty:
             raise RuntimeError('Skill checkout changed during live run; retained evidence is not a consistent release run')
+        if args.cohort == 'v22-03':
+            write_scoring_sheet(args.output_dir, [case for case, _ in cohort_cases])
+            manifest['scoring_sheet'] = 'scoring-sheet.md'
+            manifest['scoring_status'] = 'PENDING_HUMAN_REVIEW'
         manifest['status'] = 'generated'  # Never equate generation with correctness.
         write_json(manifest_path, manifest)
         if args.check:
-            env = dict(os.environ, VULKAN_LIVE_RUN_DIR=str(args.output_dir.resolve()))
+            env = dict(os.environ)
+            env['VULKAN_LIVE_V22_03_RUN_DIR' if args.cohort == 'v22-03'
+                else 'VULKAN_LIVE_RUN_DIR'] = str(args.output_dir.resolve())
             result = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-m', 'live', str(BASE)], env=env, check=False)
             manifest['gate_exit_code'] = result.returncode
             manifest['status'] = 'gate_passed' if result.returncode == 0 else 'gate_failed'

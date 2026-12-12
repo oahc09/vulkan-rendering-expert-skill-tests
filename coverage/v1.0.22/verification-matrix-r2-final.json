@@ -1,0 +1,657 @@
+{
+  "schema": "v22-r2-final-verification-matrix-v1",
+  "version": "1.0.22",
+  "release_status": "candidate-blocked",
+  "settlement_note": "本矩阵为 v1.0.22 R2 最终结算；coverage/v1.0.22/tasks.json 为冻结登记（历史身份，DONE 4/IN_PROGRESS 14/NOT_STARTED 3/BLOCKED 1），不直接改写，以免破坏 r2-a/r2-04/r2-closeout 历史配对的哈希 pin。最终两仓 SHA/Tree/CI 见 r2-final-pair.json 与 PR CI 回执，本文件不编造。",
+  "frozen_registry": {
+    "path": "coverage/v1.0.22/tasks.json",
+    "sha256": "226201dbf1171c663f75e5c05d389f5c98fac8f067d6aa9d6b2c29394e55ac36",
+    "role": "冻结登记，非最终结算；本矩阵引用其 SHA-256 承接结算"
+  },
+  "frozen_denominators": {
+    "v22_tasks": {
+      "denominator": 22,
+      "note": "原 22 项逐项结算，不改分母"
+    },
+    "r2_execution_packages": {
+      "denominator": 12,
+      "note": "R2-01..R2-12 十二个执行包，见 r2_packages 段"
+    },
+    "historical_tasks": {
+      "denominator": 36,
+      "note": "历史 36 项（coverage/v1.0.19/tasks.json）全 UNVERIFIED，见 historical_36 段"
+    },
+    "efficiency_comparison": {
+      "denominator": 12,
+      "note": "原 12 题效率对照未测，见 efficiency_12 段"
+    },
+    "excluded_scope": {
+      "decision": "SCOPE-V22-01",
+      "excluded": [
+        "Unreal",
+        "Unity",
+        "Godot",
+        "Cocos",
+        "Filament",
+        "MAGE",
+        "real engine and product integration"
+      ],
+      "counted_in_v22_required_denominator": false,
+      "note": "按要求排除，不计入本版适用任务分子，也不进分母"
+    }
+  },
+  "status_vocabulary": [
+    "PASS",
+    "PARTIAL",
+    "FAIL",
+    "BLOCKED",
+    "UNVERIFIED",
+    "NOT_APPLICABLE"
+  ],
+  "evidence_reachability_vocabulary": {
+    "REPO": "仓内可查",
+    "GITHUB_ARCHIVE": "GitHub Actions 归档（需认证下载，有到期时间）",
+    "LOCAL_ONLY": "仅作者本机归档，干净克隆不可达",
+    "EVIDENCE_UNAVAILABLE": "证据本体不可取得，已明确标记，不得补造"
+  },
+  "tasks": [
+    {
+      "task_id": "V22-00",
+      "title": "冻结基线、范围和验收清单",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "NOT_APPLICABLE",
+        "vulkan_execution": "NOT_APPLICABLE",
+        "physical_device": "NOT_APPLICABLE",
+        "live": "NOT_APPLICABLE",
+        "final": "PASS"
+      },
+      "evidence_refs": [
+        "coverage/v1.0.22/tasks.json",
+        "docs/v1.0.22-status.md"
+      ],
+      "evidence_reachability": "REPO",
+      "remaining_limits": "baseline SHA 为历史冻结值，已被后续提交取代；原始 receipt 本机归档不可达"
+    },
+    {
+      "task_id": "V22-01",
+      "title": "审校性能误判与架构绝对化表述",
+      "layers": {
+        "development": "PARTIAL",
+        "documentation": "PARTIAL",
+        "host": "PASS",
+        "shader": "NOT_APPLICABLE",
+        "vulkan_execution": "NOT_APPLICABLE",
+        "physical_device": "NOT_APPLICABLE",
+        "live": "UNVERIFIED",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "docs/v1.0.22-status.md",
+        "docs/v1.0.22-r2-review.md"
+      ],
+      "evidence_reachability": "REPO",
+      "remaining_limits": "个别绝对化/无绑定量化表述与案例证据标注覆盖仍有剩余（见 FINAL-REVIEW FIX-10）；独立专家复核未做"
+    },
+    {
+      "task_id": "V22-02",
+      "title": "建立架构—假设—指标—反证映射",
+      "layers": {
+        "development": "PARTIAL",
+        "documentation": "PASS",
+        "host": "PARTIAL",
+        "shader": "NOT_APPLICABLE",
+        "vulkan_execution": "PARTIAL",
+        "physical_device": "PARTIAL",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "docs/v1.0.22-measurement.md"
+      ],
+      "evidence_reachability": "REPO",
+      "remaining_limits": "假设卡未与每组结果逐项回填判定"
+    },
+    {
+      "task_id": "V22-03",
+      "title": "增加性能推理反例与一致性检查",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PARTIAL",
+        "shader": "NOT_APPLICABLE",
+        "vulkan_execution": "NOT_APPLICABLE",
+        "physical_device": "NOT_APPLICABLE",
+        "live": "UNVERIFIED",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "coverage/v1.0.22/v22-03-prompts.json",
+        "docs/v1.0.22-v22-03-rubric.md",
+        "coverage/v1.0.22/performance-diagnostics.json"
+      ],
+      "evidence_reachability": "REPO",
+      "remaining_limits": "六题与 rubric 已冻结且隔离登记；Live 执行属 V22-20，未跑"
+    },
+    {
+      "task_id": "V22-04",
+      "title": "贯通设备能力与实际执行路径",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PARTIAL",
+        "host": "PASS",
+        "shader": "PARTIAL",
+        "vulkan_execution": "PASS",
+        "physical_device": "PARTIAL",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "tests/fixtures/engine_scale_lab/run_static_measurement.py",
+        "docs/v1.0.22-status.md"
+      ],
+      "evidence_reachability": "LOCAL_ONLY",
+      "remaining_limits": "移动真机与更多 feature 负控未跑；原始日志本机归档，干净克隆不可达"
+    },
+    {
+      "task_id": "V22-05",
+      "title": "建立有版本边界的驱动与工具画像",
+      "layers": {
+        "development": "PARTIAL",
+        "documentation": "PARTIAL",
+        "host": "UNVERIFIED",
+        "shader": "NOT_APPLICABLE",
+        "vulkan_execution": "PARTIAL",
+        "physical_device": "PARTIAL",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "docs/v1.0.22-status.md",
+        "coverage/v1.0.22/evidence-index-r2-closeout.json"
+      ],
+      "evidence_reachability": "LOCAL_ONLY",
+      "remaining_limits": "无受控单变量驱动对照；工具版本表未独立成文；profile 原始文件本机归档"
+    },
+    {
+      "task_id": "V22-06",
+      "title": "落实 370 与近期工具的差分维护",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PARTIAL",
+        "shader": "PARTIAL",
+        "vulkan_execution": "UNVERIFIED",
+        "physical_device": "UNVERIFIED",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "checks19/audit_v22_upstream.py",
+        "docs/v1.0.22-r2-review.md"
+      ],
+      "evidence_reachability": "LOCAL_ONLY",
+      "remaining_limits": "Apple SDK/loader/真机未跑；逐条映射在本机 upstream 归档"
+    },
+    {
+      "task_id": "V22-07",
+      "title": "定义实验输入、模式和全部轮次清单",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "PASS",
+        "vulkan_execution": "PASS",
+        "physical_device": "PARTIAL",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "tests/fixtures/engine_scale_lab/replay_ledger.py",
+        "tests/test_v22_diagnostic_ledger.py"
+      ],
+      "evidence_reachability": "LOCAL_ONLY",
+      "remaining_limits": "通用 schema 与失败重试关系未完全统一；原始 ledger 归档本机不可达"
+    },
+    {
+      "task_id": "V22-08",
+      "title": "校验指标来源、时钟域与采样覆盖",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "NOT_APPLICABLE",
+        "vulkan_execution": "PARTIAL",
+        "physical_device": "PARTIAL",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "tests/fixtures/engine_scale_lab/timestamp_interval.py",
+        "tests/test_v22_timestamp_interval.py",
+        "tests/test_v22_frame_ring.py",
+        "tests/test_v22_static_measurement.py",
+        "tests/test_v22_reduction_timestamps.py"
+      ],
+      "evidence_reachability": "REPO",
+      "remaining_limits": "FIX-01 已修复 Host 判据（GPU 区间须 ≤ host 外包窗口+容差，合法 wrap 保留）且反例测试通过，由 FAIL 升 PARTIAL；修复后 GPU 重测未跑，历史样本未按新判据复算（原始归档不可达）"
+    },
+    {
+      "task_id": "V22-09",
+      "title": "增强回放、反例与旧格式兼容",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "NOT_APPLICABLE",
+        "vulkan_execution": "NOT_APPLICABLE",
+        "physical_device": "NOT_APPLICABLE",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "checks19/replay_v22_bundle.py",
+        "tests/test_v22_tile_replay.py",
+        "tests/test_v22_replay_bundle.py"
+      ],
+      "evidence_reachability": "EVIDENCE_UNAVAILABLE",
+      "remaining_limits": "FIX-03 已补 tile_attachment 回放类型（六类齐全）且 Host 测试通过；原始归档本体本机不可达，无法对历史归档独立复算"
+    },
+    {
+      "task_id": "V22-10",
+      "title": "增加 GPU-driven 持续测量路径",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "PASS",
+        "vulkan_execution": "PASS",
+        "physical_device": "PARTIAL",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "tests/fixtures/engine_scale_lab/run_frame_ring.py",
+        "docs/v1.0.22-measurement.md"
+      ],
+      "evidence_reachability": "EVIDENCE_UNAVAILABLE",
+      "remaining_limits": "48,000 帧帧环实验与四份回放 ZIP 未随仓交付，标 EVIDENCE_UNAVAILABLE；桌面单队列，持续热稳态/呈现/移动未测；FIX-05 代码缺口已补但 C++ 未编译、GPU 未重测"
+    },
+    {
+      "task_id": "V22-11",
+      "title": "完成 GPU-driven 负载与正确性矩阵",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PARTIAL",
+        "host": "PASS",
+        "shader": "PASS",
+        "vulkan_execution": "PASS",
+        "physical_device": "PARTIAL",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "docs/v1.0.22-status.md",
+        "tests/fixtures/engine_scale_lab/main.cpp"
+      ],
+      "evidence_reachability": "LOCAL_ONLY",
+      "remaining_limits": "容量边界原覆盖仅 capacity=0/8 两点，本轮补齐用例代码未编译未执行；移动覆盖未测"
+    },
+    {
+      "task_id": "V22-12",
+      "title": "产出完整成本与采用条件报告",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "NOT_APPLICABLE",
+        "vulkan_execution": "PASS",
+        "physical_device": "PARTIAL",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "docs/v1.0.22-measurement.md"
+      ],
+      "evidence_reachability": "LOCAL_ONLY",
+      "remaining_limits": "三组对照均 KEEP_BASELINE 未预设 GPU-driven 占优；能耗/呈现/完整应用成本未测；原始样本本机归档"
+    },
+    {
+      "task_id": "V22-13",
+      "title": "完成 tile／attachment 有界对照",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "PASS",
+        "vulkan_execution": "PASS",
+        "physical_device": "PARTIAL",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "tests/fixtures/tile_attachment_lab/run.py",
+        "tests/test_v22_tile_replay.py",
+        "docs/v1.0.22-measurement.md"
+      ],
+      "evidence_reachability": "EVIDENCE_UNAVAILABLE",
+      "remaining_limits": "tile 回放已补（Host PASS），原始归档不可达故保持 PARTIAL；桌面实验不证明移动片上驻留/片外流量；FIX-06 代码补齐未编译"
+    },
+    {
+      "task_id": "V22-14",
+      "title": "完成 Shader／compute 单变量实验",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "PASS",
+        "vulkan_execution": "PASS",
+        "physical_device": "PARTIAL",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "tests/fixtures/compute_reduction_lab/verify.py",
+        "docs/v1.0.22-status.md"
+      ],
+      "evidence_reachability": "LOCAL_ONLY",
+      "remaining_limits": "桌面 shared-memory 子范围封板（原 DONE 降 PARTIAL 并注明子范围）；subgroup/移动/整帧未测"
+    },
+    {
+      "task_id": "V22-15",
+      "title": "核验实验中的执行与同步依赖",
+      "layers": {
+        "development": "PARTIAL",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "PARTIAL",
+        "vulkan_execution": "PARTIAL",
+        "physical_device": "PARTIAL",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "docs/v1.0.22-r2-review.md",
+        "docs/v1.0.22-status.md"
+      ],
+      "evidence_reachability": "LOCAL_ONLY",
+      "remaining_limits": "Sync Validation 启用项仓内不可核验（runner 未记录层启用证据）；G5 外部分析器、G6 真机开放"
+    },
+    {
+      "task_id": "V22-16",
+      "title": "提供最小 Android 承载与采集入口",
+      "layers": {
+        "development": "PARTIAL",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "PASS",
+        "vulkan_execution": "PARTIAL",
+        "physical_device": "UNVERIFIED",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "tests/fixtures/android_vulkan_lab/README.md",
+        "tests/fixtures/android_vulkan_lab/app/src/main/cpp/presentation_state.h",
+        "tests/test_v22_android_presentation_state.py"
+      ],
+      "evidence_reachability": "LOCAL_ONLY",
+      "remaining_limits": "FIX-07 present 路径已新写但未编译、未运行（无 JDK/SDK/NDK/glslang）；历史证据仅 APK 构建+模拟器离屏，arm64 仅构建；原 DONE 降 PARTIAL 并注明子范围"
+    },
+    {
+      "task_id": "V22-17",
+      "title": "执行移动端持续运行与热状态对照",
+      "layers": {
+        "development": "PARTIAL",
+        "documentation": "PASS",
+        "host": "PARTIAL",
+        "shader": "UNVERIFIED",
+        "vulkan_execution": "UNVERIFIED",
+        "physical_device": "BLOCKED",
+        "live": "NOT_APPLICABLE",
+        "final": "BLOCKED"
+      },
+      "evidence_refs": [
+        "tests/fixtures/android_vulkan_lab/verify_physical_device.py",
+        "tests/test_v22_android_verify.py",
+        "tests/fixtures/android_vulkan_lab/README.md"
+      ],
+      "evidence_reachability": "EVIDENCE_UNAVAILABLE",
+      "remaining_limits": "BLOCKED_ENVIRONMENT：无已授权物理 Android 设备；真机验证器已实现但未在真机执行；模拟器结果不关闭持续/热/呈现验收"
+    },
+    {
+      "task_id": "V22-18",
+      "title": "接入测量依赖变化与定向重验",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "NOT_APPLICABLE",
+        "vulkan_execution": "NOT_APPLICABLE",
+        "physical_device": "UNVERIFIED",
+        "live": "NOT_APPLICABLE",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "tools/delivery19.py",
+        "tests/test_v22_measurement_revalidation.py"
+      ],
+      "evidence_reachability": "LOCAL_ONLY",
+      "remaining_limits": "Host 范围封板（原 DONE 降 PARTIAL 并注明子范围）；双驱动实测未做，第二环境为多因素对照（INSUFFICIENT_ASSOCIATION）"
+    },
+    {
+      "task_id": "V22-19",
+      "title": "收敛权威内容、锚点与渐进读取",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "NOT_APPLICABLE",
+        "vulkan_execution": "NOT_APPLICABLE",
+        "physical_device": "NOT_APPLICABLE",
+        "live": "UNVERIFIED",
+        "final": "PARTIAL"
+      },
+      "evidence_refs": [
+        "docs/v1.0.22-status.md",
+        "checks19/verify_r2_navigation.py"
+      ],
+      "evidence_reachability": "REPO",
+      "remaining_limits": "197 参考 Markdown/41 案例/103 路由目标/200 文件预算结构检查通过；真实宿主按锚点读取未验（属 Live）"
+    },
+    {
+      "task_id": "V22-20",
+      "title": "执行本版专家行为与诊断验收",
+      "layers": {
+        "development": "PASS",
+        "documentation": "PASS",
+        "host": "PASS",
+        "shader": "NOT_APPLICABLE",
+        "vulkan_execution": "NOT_APPLICABLE",
+        "physical_device": "NOT_APPLICABLE",
+        "live": "UNVERIFIED",
+        "final": "UNVERIFIED"
+      },
+      "evidence_refs": [
+        "coverage/v1.0.22/v22-03-prompts.json",
+        "docs/v1.0.22-v22-03-rubric.md",
+        "tests/run_live_model_behavior.py",
+        "tests/test_v22_live_cohort.py"
+      ],
+      "evidence_reachability": "REPO",
+      "remaining_limits": "FIX-09 V22-03 cohort 接线完成（六题注册、隔离与轨迹检查 Host 测试）；Live 未执行，无模型原始回答/usage，不得模拟冒充"
+    },
+    {
+      "task_id": "V22-21",
+      "title": "固定两仓配对、结算范围并交付",
+      "layers": {
+        "development": "PARTIAL",
+        "documentation": "PARTIAL",
+        "host": "PARTIAL",
+        "shader": "NOT_APPLICABLE",
+        "vulkan_execution": "NOT_APPLICABLE",
+        "physical_device": "BLOCKED",
+        "live": "UNVERIFIED",
+        "final": "BLOCKED"
+      },
+      "evidence_refs": [
+        "coverage/v1.0.22/r2-closeout-pair.json",
+        "coverage/v1.0.22/evidence-index-r2-closeout.json",
+        "docs/V22-R2-FINAL-STATUS.md"
+      ],
+      "evidence_reachability": "GITHUB_ARCHIVE",
+      "remaining_limits": "候选 PARTIAL / 发布 BLOCKED：Skill 已升 1.0.22 candidate-blocked（本地提交 2ed1ea6）；最终配对见 r2-final-pair.json 与 PR CI 回执（主 agent 后续完成）；发布门槛（真机/Live）未满足"
+    }
+  ],
+  "summary": {
+    "final_counts": {
+      "PASS": 1,
+      "PARTIAL": 18,
+      "BLOCKED": 2,
+      "UNVERIFIED": 1
+    },
+    "denominator": 22,
+    "layer_counts": {
+      "development": {
+        "PASS": 15,
+        "PARTIAL": 7
+      },
+      "documentation": {
+        "PASS": 17,
+        "PARTIAL": 5
+      },
+      "host": {
+        "PASS": 16,
+        "PARTIAL": 5,
+        "UNVERIFIED": 1
+      },
+      "shader": {
+        "NOT_APPLICABLE": 12,
+        "PARTIAL": 3,
+        "PASS": 6,
+        "UNVERIFIED": 1
+      },
+      "vulkan_execution": {
+        "NOT_APPLICABLE": 8,
+        "PARTIAL": 5,
+        "PASS": 7,
+        "UNVERIFIED": 2
+      },
+      "physical_device": {
+        "NOT_APPLICABLE": 6,
+        "PARTIAL": 11,
+        "UNVERIFIED": 3,
+        "BLOCKED": 2
+      },
+      "live": {
+        "NOT_APPLICABLE": 17,
+        "UNVERIFIED": 5
+      },
+      "final": {
+        "PASS": 1,
+        "PARTIAL": 18,
+        "BLOCKED": 2,
+        "UNVERIFIED": 1
+      }
+    },
+    "note": "PASS 1 / PARTIAL 18 / BLOCKED 2（V22-17、V22-21）/ UNVERIFIED 1（V22-20）/ FAIL 0。原台账 DONE 的 V22-14/16/18 均为子范围封板，统一降 PARTIAL 并注明子范围；V22-08 由审计 FAIL 经 FIX-01 修复升 PARTIAL。SKIP 不计 PASS，软件 Vulkan/模拟器结果不扩大为物理 GPU/Android 真机结论。"
+  },
+  "seal_conclusions": {
+    "knowledge": {
+      "status": "PARTIAL",
+      "basis": "八模块/19 硬规则/R1–R5/G1–G6 结构与 197 参考/41 案例/103 路由/200 文件预算实测成立；案例证据标注覆盖与个别绝对化表述仍有剩余，独立专家复核未做"
+    },
+    "expert_delivery": {
+      "status": "UNVERIFIED",
+      "basis": "V22-03 六题与 rubric 冻结、cohort 接线完成，但 Live 未执行，无真实宿主触发/读取/评分证据"
+    },
+    "support_matrix": {
+      "status": "PARTIAL",
+      "basis": "桌面双适配器（RTX 5060/Intel）与模拟器离屏有历史证据（原始归档多为 LOCAL_ONLY/EVIDENCE_UNAVAILABLE）；Android present 已开发未编译，物理 Android 真机 BLOCKED_ENVIRONMENT"
+    },
+    "release": {
+      "status": "BLOCKED",
+      "basis": "1.0.22 candidate-blocked；真机与 Live 发布门槛未满足，最终配对与完整回归见 r2-final-pair.json 与 PR CI 回执，不得提前宣称正式发布"
+    },
+    "note": "四项分别结算，不得相互替代"
+  },
+  "r2_packages": {
+    "denominator": 12,
+    "items": [
+      {
+        "package": "R2-01..R2-05",
+        "scope": "知识差分/适用条件/案例与路由索引",
+        "final": "PARTIAL",
+        "limits": "254 VUID 坐标处置与 41 案例/103 路由保留；Apple/真机分支未跑"
+      },
+      {
+        "package": "R2-06",
+        "scope": "静态测量样本身份 frame-pair-v2",
+        "final": "PARTIAL",
+        "limits": "身份校验与 FIX-01 bound 判据 Host 通过；GPU 重测未跑"
+      },
+      {
+        "package": "R2-07",
+        "scope": "初始化失败回滚",
+        "final": "PARTIAL",
+        "limits": "桌面 VVL 20 失败点历史证据本机归档；本轮补齐失败点代码未编译"
+      },
+      {
+        "package": "R2-08",
+        "scope": "GPU-driven 动态/帧环测量",
+        "final": "PARTIAL",
+        "limits": "48,000 帧与四份回放 ZIP 为 EVIDENCE_UNAVAILABLE；结论 KEEP_BASELINE 未预设 GPU 占优"
+      },
+      {
+        "package": "R2-09",
+        "scope": "tile/attachment 对照",
+        "final": "PARTIAL",
+        "limits": "tile 回放已补 Host PASS；原始归档不可达；移动片外流量未测"
+      },
+      {
+        "package": "R2-10",
+        "scope": "Android 承载",
+        "final": "PARTIAL",
+        "limits": "present 路径已新写未编译未运行；真机 BLOCKED_ENVIRONMENT"
+      },
+      {
+        "package": "R2-11",
+        "scope": "V22-03 题集与专家行为准备",
+        "final": "PARTIAL",
+        "limits": "题集/rubric 冻结、cohort 接线完成；Live 未执行（V22-20 UNVERIFIED）"
+      },
+      {
+        "package": "R2-12",
+        "scope": "配对/结算/交付",
+        "final": "BLOCKED",
+        "limits": "最终配对与完整回归见 r2-final-pair.json 与 PR CI 回执；发布 BLOCKED"
+      }
+    ],
+    "note": "R2-01..R2-05 为状态文档既有合并登记行，包总数仍为 12，不改分母"
+  },
+  "historical_36": {
+    "denominator": 36,
+    "final_counts": {
+      "UNVERIFIED": 36
+    },
+    "evidence_refs": [
+      "coverage/v1.0.19/tasks.json"
+    ],
+    "note": "36 项全 UNVERIFIED（provenance 为 no model execution），无 prompt/runner 注册与评分执行；不得改分母或以本轮工作冒充"
+  },
+  "efficiency_12": {
+    "denominator": 12,
+    "status": "UNVERIFIED",
+    "note": "原 12 题效率对照（30% 目标）题集与计量工具就绪，但无同模型同参数配对运行，未测；代理指标不得冒充，不得改分母"
+  },
+  "evidence_unavailable": [
+    {
+      "item": "GPU Frame Ring 48,000 帧实验原始日志与四份回放 ZIP",
+      "status": "EVIDENCE_UNAVAILABLE",
+      "unblock": "作者提供经脱敏、可移交的归档（含 plan/report/attempts、binary 与 shader SHA-256、GPU/driver/OS/工具版本、ZIP SHA-256）后登记入 evidence-index-r2-final.json 并以回放复算"
+    }
+  ],
+  "final_pairing": "见 r2-final-pair.json 与 PR CI 回执（主 agent 后续完成最终配对、完整回归与 PR）"
+}

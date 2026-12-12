@@ -183,6 +183,7 @@ struct VulkanContext {
     ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     ca.commandBufferCount = 1;
     VK(vkAllocateCommandBuffers(device, &ca, &cb));
+    acquired("command_buffer");
     VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VK_OWN(fence, "fence", vkCreateFence, device, &fc, nullptr);
   }
@@ -230,6 +231,9 @@ struct VulkanContext {
 
   ~VulkanContext() {
     disposeChild(device, fence, "fence", vkDestroyFence);
+    // The command buffer is freed implicitly with its pool; this only
+    // balances the acquisition audit.
+    dispose(cb, "command_buffer", [](VkCommandBuffer) {});
     disposeChild(device, pool, "command_pool", vkDestroyCommandPool);
     dispose(device, "device", [](VkDevice h) { vkDestroyDevice(h, nullptr); });
     if (messenger) {

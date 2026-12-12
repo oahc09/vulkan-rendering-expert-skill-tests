@@ -26,7 +26,16 @@ commands = [
     ('10k', ['engine_scale_lab', '--instances', '10000']),
     ('100k', ['engine_scale_lab', '--instances', '100000']),
     ('forced-low', ['engine_scale_lab', '--instances', '1000', '--force-low']),
+    ('disable-first-instance', ['engine_scale_lab', '--instances', '1000',
+                                '--disable-feature', 'firstInstance']),
+    ('disable-multi-draw-indirect', ['engine_scale_lab', '--instances', '1000',
+                                     '--disable-feature', 'multiDrawIndirect']),
+    ('disable-draw-indirect-count', ['engine_scale_lab', '--instances', '1000',
+                                     '--disable-feature', 'drawIndirectCount']),
 ]
+DISABLED = {'disable-first-instance': 'firstInstance',
+            'disable-multi-draw-indirect': 'multiDrawIndirect',
+            'disable-draw-indirect-count': 'drawIndirectCount'}
 attempts = []
 for name, args in commands:
     command = [str(executable(args[0])), *args[1:]]
@@ -74,6 +83,13 @@ try:
    if a.device_uuid and (rec['capability_snapshot'] or {}).get('device_uuid')!=a.device_uuid:
     raise ValueError('run did not select the requested Vulkan device UUID')
    rec['diagnostic_timestamps']=verify_timestamps(rows,rec['capability_snapshot'])
+   if name in DISABLED:
+    capability=rec['capability_snapshot'] or {}
+    feature=DISABLED[name]
+    must_be_off={feature} | ({'drawIndirectCount'} if feature=='firstInstance' else set())
+    if capability.get('disabled_features') != [feature] or any(
+            (capability.get('enabled') or {}).get(field) for field in must_be_off):
+     raise ValueError(f'{name}: disabled feature was not recorded as off')
   if timings:
    values=sorted(timings);rec['diagnostic_mixed_path_wall_ms']={'p50':statistics.median(values),'p95':values[min(len(values)-1,int(len(values)*.95))],'p99':values[min(len(values)-1,int(len(values)*.99))],'not_fair_performance_comparison':True}
   manifest['runs'].append(rec)

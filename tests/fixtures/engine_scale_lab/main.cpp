@@ -55,6 +55,7 @@ struct FrameStorage {
   Image color, depth;
   std::vector<Buffer> buffers;
   VkQueryPool queries{};
+  bool created{};
 };
 static uint32_t validationErrors = 0;
 static std::string artifactDirectory;
@@ -68,6 +69,12 @@ debug(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
   std::cerr << "VALIDATION: " << data->pMessage << "\n";
   return VK_FALSE;
 }
+// Single-feature disable bits for --disable-feature; force-low disables all
+// three at once.  Disabling firstInstance also disables Count, which
+// depends on it, so that combination is reported through enabled state.
+constexpr uint32_t kDisableFirstInstance = 1;
+constexpr uint32_t kDisableMultiDrawIndirect = 2;
+constexpr uint32_t kDisableDrawIndirectCount = 4;
 struct Vulkan : VulkanContext {
   PFN_vkCmdDrawIndirectCount drawIndirectCount{};
   VkPhysicalDeviceProperties properties{};
@@ -98,10 +105,12 @@ struct Vulkan : VulkanContext {
   std::string shaders;
   Vulkan(uint32_t size, std::string shaderDir, bool forceLow,
          const std::string &requestedUUID = {},
-         std::vector<const char *> instanceExtensions = {}, InitAudit audit = {})
+         std::vector<const char *> instanceExtensions = {}, InitAudit audit = {},
+         uint32_t disabledFeatures = 0)
       : VulkanContext(audit), n(size), shaders(std::move(shaderDir)) {
     try {
-      initialize(forceLow, requestedUUID, std::move(instanceExtensions));
+      initialize(forceLow, requestedUUID, std::move(instanceExtensions),
+                 disabledFeatures);
     } catch (...) {
       releaseResources();
       throw;
@@ -109,7 +118,8 @@ struct Vulkan : VulkanContext {
   }
 
   void initialize(bool forceLow, const std::string &requestedUUID,
-                  std::vector<const char *> instanceExtensions) {
+                  std::vector<const char *> instanceExtensions,
+                  uint32_t disabledFeatures = 0) {
     createInstance("Engine Scale Lab", std::move(instanceExtensions), debug);
     selectDevice(requestedUUID, VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
     timestampBits = queueProperties.timestampValidBits;
@@ -134,9 +144,12 @@ struct Vulkan : VulkanContext {
     VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     f2.pNext = &f12;
     vkGetPhysicalDeviceFeatures2(physical, &f2);
-    firstInstance = f2.features.drawIndirectFirstInstance && !forceLow;
-    mdi = f2.features.multiDrawIndirect && !forceLow;
-    countEnabled = f12.drawIndirectCount && firstInstance && !forceLow;
+    firstInstance = f2.features.drawIndirectFirstInstance && !forceLow &&
+                    !(disabledFeatures & kDisableFirstInstance);
+    mdi = f2.features.multiDrawIndirect && !forceLow &&
+          !(disabledFeatures & kDisableMultiDrawIndirect);
+    countEnabled = f12.drawIndirectCount && firstInstance && !forceLow &&
+                   !(disabledFeatures & kDisableDrawIndirectCount);
     VkPhysicalDeviceFeatures enabled{};
     enabled.drawIndirectFirstInstance = firstInstance;
     enabled.multiDrawIndirect = mdi;
@@ -241,6 +254,16 @@ struct Vulkan : VulkanContext {
               << ",\"multiDrawIndirect\":" << mdi
               << ",\"drawIndirectCount\":" << countEnabled
               << ",\"allocated_bytes\":" << allocated << "}\n";
+    std::string disabledList = "[";
+    const auto addDisabled = [&](uint32_t bit, const char *name) {
+      if (disabledFeatures & bit)
+        disabledList += (disabledList.size() > 1 ? ",\"" : "\"") +
+                        std::string(name) + "\"";
+    };
+    addDisabled(kDisableFirstInstance, "firstInstance");
+    addDisabled(kDisableMultiDrawIndirect, "multiDrawIndirect");
+    addDisabled(kDisableDrawIndirectCount, "drawIndirectCount");
+    disabledList += "]";
     std::cout << "{\"capability_snapshot\":{\"device_uuid\":\""
               << hexDeviceUUID(deviceId.deviceUUID)
               << "\",\"selection\":\""
@@ -257,6 +280,7 @@ struct Vulkan : VulkanContext {
               << ",\"timestamps_selected\":" << timestamps
               << ",\"max_draw_indirect_count\":" << properties.limits.maxDrawIndirectCount
               << ",\"force_low_requested\":" << forceLow
+              << ",\"disabled_features\":" << disabledList
               << ",\"supported\":{\"firstInstance\":"
               << f2.features.drawIndirectFirstInstance
               << ",\"multiDrawIndirect\":" << f2.features.multiDrawIndirect
@@ -315,7 +339,9 @@ struct Vulkan : VulkanContext {
     da.descriptorSetCount = 1;
     da.pSetLayouts = &setLayout;
     VK(vkAllocateDescriptorSets(device, &da, &set));
+    acquired("descriptor_set");
     VK(vkAllocateDescriptorSets(device, &da, &swapSet));
+    acquired("descriptor_set");
     std::array<VkDescriptorBufferInfo, 8> bi{};
     std::array<VkWriteDescriptorSet, 8> writes{};
     VkDescriptorImageInfo ii{sampler, depth.view,
@@ -386,12 +412,15 @@ struct Vulkan : VulkanContext {
       command.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
       command.commandBufferCount = 1;
       VK(vkAllocateCommandBuffers(device, &command, &cb));
+      acquired("command_buffer");
       VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
       VK_OWN(fence, "frame_fence", vkCreateFence, device, &fenceInfo, nullptr);
       createFrameStorage(pyramidPixels);
       createFrameDescriptors();
       createFrameTarget();
       std::memcpy(buffers[0].map, scene.data(), scene.size() * sizeof(Object));
+      parkedFrames[i].created = true;
+      acquired("frame_ring_slot");
     }
     selectFrame(0);
   }
@@ -711,12 +740,23 @@ struct Vulkan : VulkanContext {
         selectFrame(i);
         disposeChild(device, queries, "queries", vkDestroyQueryPool);
         disposeChild(device, framebuffer, "framebuffer", vkDestroyFramebuffer);
+        // Descriptor sets and the command buffer are freed implicitly with
+        // their pools; these disposals only balance the acquisition audit
+        // and must precede the pool destruction below.
+        dispose(set, "descriptor_set", [](VkDescriptorSet) {});
+        dispose(swapSet, "descriptor_set", [](VkDescriptorSet) {});
         disposeChild(device, descriptors, "descriptor_pool", vkDestroyDescriptorPool);
+        dispose(cb, "command_buffer", [](VkCommandBuffer) {});
         disposeChild(device, fence, "frame_fence", vkDestroyFence);
         releaseImage(depth);
         releaseImage(color);
         for (auto b = buffers.rbegin(); b != buffers.rend(); ++b)
           releaseBuffer(*b);
+        if (parkedFrames[i].created) {
+          parkedFrames[i].created = false;
+          if (initAudit.destroyed)
+            initAudit.destroyed("frame_ring_slot");
+        }
       }
       selectFrame(0);
       disposeChild(device, warmCache, "warm_cache", vkDestroyPipelineCache);
@@ -727,6 +767,8 @@ struct Vulkan : VulkanContext {
       disposeChild(device, framebuffer, "framebuffer", vkDestroyFramebuffer);
       disposeChild(device, loadPass, "render_pass", vkDestroyRenderPass);
       disposeChild(device, clearPass, "render_pass", vkDestroyRenderPass);
+      dispose(set, "descriptor_set", [](VkDescriptorSet) {});
+      dispose(swapSet, "descriptor_set", [](VkDescriptorSet) {});
       disposeChild(device, descriptors, "descriptor_pool", vkDestroyDescriptorPool);
       disposeChild(device, layout, "pipeline_layout", vkDestroyPipelineLayout);
       disposeChild(device, setLayout, "set_layout", vkDestroyDescriptorSetLayout);
@@ -857,6 +899,7 @@ struct Result {
   std::vector<uint8_t> image;
   std::vector<uint32_t> ids;
   uint32_t overflow = 0;
+  uint32_t written = 0;
   double wallMs = 0;
 };
 
@@ -1242,9 +1285,21 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
     auto *ids = (uint32_t *)v.buffers[4].map;
     auto *counts = (uint32_t *)v.buffers[3].map;
     result.overflow = compact ? counts[1] : 0;
+    result.written = counts[2];
     uint32_t count = compact ? counts[0] : v.n;
     if (count > p.capacity && compact)
       throw std::runtime_error("Unclamped count");
+    // The written counter is read back and checked, not just the clamped
+    // count and overflow flag: compact writes exactly the retained slots,
+    // fixed-slot writes none through the counter.
+    if (compact) {
+      const uint32_t retained =
+          std::min<uint32_t>(uint32_t(expectedIds.size()), p.capacity);
+      if (count != retained || result.written != retained ||
+          bool(result.overflow) != (expectedIds.size() > p.capacity))
+        throw std::runtime_error("Count written/overflow readback mismatch");
+    } else if (result.written != 0)
+      throw std::runtime_error("Fixed-slot path wrote through the count counter");
     for (uint32_t i = 0; i < count; i++)
       if (cmds[i].instanceCount) {
         uint32_t id = compact ? ids[i] : i;
@@ -1295,6 +1350,7 @@ Result run(Vulkan &v, const std::vector<Object> &scene, Push p,
             << ",\"viewX\":" << p.viewX << ",\"instances\":" << v.n
             << ",\"visible\":" << result.ids.size()
             << ",\"overflow\":" << result.overflow
+            << ",\"written\":" << result.written
             << ",\"host_wall_ms_with_readbacks\":" << result.wallMs << "}\n";
   return result;
 }
@@ -1396,6 +1452,7 @@ int main(int argc, char **argv) {
     uint32_t measurementFrames = 0;
     uint32_t warmupFrames = 0;
     uint32_t ringDepth = 0;
+    uint32_t disabledFeatures = 0;
     bool wrongReference = false;
     for (int i = 1; i < argc; i++) {
       std::string arg = argv[i];
@@ -1448,9 +1505,24 @@ int main(int argc, char **argv) {
         std::filesystem::create_directories(artifactDirectory);
       } else if (arg == "--force-low")
         low = true;
+      else if (arg == "--disable-feature" && i + 1 < argc) {
+        const std::string feature = argv[++i];
+        const uint32_t bit = feature == "firstInstance" ? kDisableFirstInstance
+                             : feature == "multiDrawIndirect"
+                                 ? kDisableMultiDrawIndirect
+                             : feature == "drawIndirectCount"
+                                 ? kDisableDrawIndirectCount
+                                 : 0;
+        if (!bit || (disabledFeatures & bit))
+          throw std::runtime_error(
+              "Expected one --disable-feature per indirect feature");
+        disabledFeatures |= bit;
+      }
       else
         throw std::runtime_error(
-            "usage: --instances 1000|10000|100000 --shaders DIR --force-low --device-uuid HEX");
+            "usage: --instances 1000|10000|100000 --shaders DIR --force-low "
+            "--disable-feature firstInstance|multiDrawIndirect|drawIndirectCount "
+            "--device-uuid HEX");
     }
     if (n != 1000 && n != 10000 && n != 100000)
       throw std::runtime_error("Unsupported workload (no silent downscale)");
@@ -1463,7 +1535,10 @@ int main(int argc, char **argv) {
          warmupFrames > 1000 || !artifactDirectory.empty() || (!dynamic && low) ||
          (dynamic && (sampleRun.empty() || (low && measurementArm == "count"))) || requestedUUID.empty()))
       throw std::runtime_error("Invalid serialized measurement configuration");
-    Vulkan vk(n, shaders, low, requestedUUID);
+    if (low && disabledFeatures)
+      throw std::runtime_error(
+          "--force-low and --disable-feature are alternative controls");
+    Vulkan vk(n, shaders, low, requestedUUID, {}, {}, disabledFeatures);
     auto scene = makeScene(n, 0x5eed);
     Push p{};
     p.zoom = 1;
@@ -1574,6 +1649,42 @@ int main(int argc, char **argv) {
       auto fallback = run(vk, scene, p, "fixed");
       auto cpu = run(vk, scene, p, "cpu");
       compare(fallback, cpu);
+      // Capacity boundaries around the visible set and the instance count.
+      // Retained IDs are checked against the CPU set inside run(); the image
+      // is only comparable when the whole visible set fits.
+      const uint32_t visible = uint32_t(cpu.ids.size());
+      std::vector<std::pair<const char *, uint32_t>> capacityCases;
+      const auto addCapacityCase = [&](const char *label, uint32_t capacity) {
+        for (const auto &existing : capacityCases)
+          if (existing.second == capacity)
+            return;
+        capacityCases.emplace_back(label, capacity);
+      };
+      addCapacityCase("visible", visible);
+      if (visible)
+        addCapacityCase("visible-1", visible - 1);
+      if (n)
+        addCapacityCase("n-1", n - 1);
+      if (n + 1 <= vk.properties.limits.maxDrawIndirectCount)
+        addCapacityCase("n+1", n + 1);
+      else
+        std::cout << "{\"capacity_case\":\"n+1\",\"status\":\"BLOCKED\","
+                     "\"reason\":\"maxDrawIndirectCount below n+1\"}\n";
+      for (const auto &[label, capacity] : capacityCases) {
+        auto bounded = run(vk, scene, p, "count", false, capacity);
+        const uint32_t retained = std::min(visible, capacity);
+        if (bounded.ids.size() != retained || bounded.written != retained ||
+            bool(bounded.overflow) != (visible > capacity))
+          throw std::runtime_error(std::string("Capacity boundary mismatch: ") +
+                                   label);
+        if (capacity >= visible)
+          compare(bounded, cpu);
+        std::cout << "{\"capacity_case\":\"" << label
+                  << "\",\"capacity\":" << capacity
+                  << ",\"visible\":" << visible
+                  << ",\"written\":" << bounded.written
+                  << ",\"overflow\":" << bounded.overflow << "}\n";
+      }
     }
     if (validationErrors)
       throw std::runtime_error("Validation errors=" +
