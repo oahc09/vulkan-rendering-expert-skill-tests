@@ -11,7 +11,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from check_pair import CANDIDATE_PAIRS, R2_04, R2_CLOSEOUT, R2_PAIRS, ROOT, git, load_pair, r2_inputs
+from check_pair import CANDIDATE_PAIRS, R2_04, R2_CLOSEOUT, R2_FINAL, R2_PAIRS, ROOT, git, load_pair, r2_inputs
 
 PAIR = "current-v1.0.20"
 OFFLINE_MODE = "offline-candidate"
@@ -126,7 +126,7 @@ def run(skill, tests_sha, out, pair=PAIR, mode=OFFLINE_MODE):
         launch("skill-static.log", ["node", "scripts/check-skill.mjs"], skill)
         launch("skill-host.log", [sys.executable, "scripts/host_contract.py"], skill)
         launch("skill-unittest.log", [sys.executable, "-m", "unittest", "discover", "-s", "scripts"], skill)
-        if pair in {R2_04, R2_CLOSEOUT}:
+        if pair in {R2_04, R2_CLOSEOUT, R2_FINAL}:
             launch("navigation.json", [sys.executable, "checks19/verify_r2_navigation.py", str(skill)], ROOT)
         launch("regression.log", [sys.executable, "checks19/run_regression.py", *pair_args,
                                   "--junit", str(out / "regression.xml")], ROOT)

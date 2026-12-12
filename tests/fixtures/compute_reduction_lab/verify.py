@@ -3,7 +3,20 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import importlib.util
+import math
 import statistics
+
+
+def _load_timestamp_interval():
+    path = Path(__file__).resolve().parents[1] / 'engine_scale_lab' / 'timestamp_interval.py'
+    spec = importlib.util.spec_from_file_location('timestamp_interval', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+bounded_interval_ns = _load_timestamp_interval().bounded_interval_ns
 
 
 def sha(path):
@@ -13,6 +26,13 @@ def sha(path):
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
+
+
+def _host_window_ns(row, name):
+    start, end = row['host_start_ns'], row['host_end_ns']
+    require(type(start) is int and type(end) is int and end >= start,
+            f'{name}: invalid enclosing host window')
+    return end - start
 
 
 def verify(root, binary_name='reduce.exe'):
@@ -80,8 +100,13 @@ def verify(root, binary_name='reduce.exe'):
                 not any(row.get('status') == 'PASS' for row in negative), f'{name}: negative control not detected')
         timing, _ = rows('timing')
         identity, _, observations = verify_capture(timing, 'timing')
-        require(identity['timestamps_selected'] and 1 <= identity['timestamp_valid_bits'] <= 64 and
-                identity['timestamp_period_ns'] > 0, f'{name}: invalid timestamp scope')
+        require(identity['timestamps_selected']
+                and type(identity['timestamp_valid_bits']) is int
+                and 1 <= identity['timestamp_valid_bits'] <= 64
+                and type(identity['timestamp_period_ns']) in (int, float)
+                and math.isfinite(identity['timestamp_period_ns'])
+                and identity['timestamp_period_ns'] > 0,
+                f'{name}: invalid timestamp scope')
         block = plan['samples_per_arm'] + plan['warmup_per_arm']
         order = [(round_no, int(arm)) for round_no, pair in enumerate(plan['round_order'], 1)
                  for arm in pair.split('/') for _ in range(block)]
@@ -89,17 +114,48 @@ def verify(root, binary_name='reduce.exe'):
                 f'{name}: timing coverage or order mismatch')
         for row in observations:
             verify_output(row, plan['timing_elements'])
-        mask = (1 << identity['timestamp_valid_bits']) - 1
+        # New captures record the enclosing host window and availability per
+        # sample and are bound-checked; legacy archives without those fields
+        # replay with the bound explicitly unverified, never as a pass.
+        bound_fields = ('host_start_ns', 'host_end_ns', 'available')
+        present = [all(field in row for field in bound_fields) for row in observations]
+        require(all(present) or not any(present),
+                f'{name}: partial timestamp bound fields')
+        timestamp_bound = 'BOUNDED_BY_HOST_WINDOW' if all(present) else 'UNVERIFIED_LEGACY'
+        queue_indices = {row['queue_index'] for row in observations if 'queue_index' in row}
+        require(len(queue_indices) <= 1
+                and all(type(value) is int and value >= 0 for value in queue_indices),
+                f'{name}: inconsistent queue identity')
+        if timestamp_bound == 'BOUNDED_BY_HOST_WINDOW':
+            for row in observations:  # warmup samples are judged too
+                bounded_interval_ns(
+                    start_tick=row['ticks'][0], end_tick=row['ticks'][1],
+                    valid_bits=identity['timestamp_valid_bits'],
+                    period_ns=identity['timestamp_period_ns'],
+                    available=row['available'],
+                    host_upper_bound_ns=_host_window_ns(row, name))
         period_us = identity['timestamp_period_ns'] / 1000
         timings = {}
         for round_no, pair in enumerate(plan['round_order'], 1):
             by_arm = {}
             for arm in plan['workgroups']:
-                samples = [row['ticks'] for row in observations if row['round'] == round_no and row['workgroup'] == arm]
-                samples = samples[plan['warmup_per_arm']:]
-                require(all(len(ticks) == 2 and all(type(tick) is int and 0 <= tick < 2**64 for tick in ticks)
-                            for ticks in samples), f'{name}: invalid timestamp data')
-                times = sorted(((right - left) & mask) * period_us for left, right in samples)
+                rows = [row for row in observations if row['round'] == round_no and row['workgroup'] == arm]
+                rows = rows[plan['warmup_per_arm']:]
+                require(all(type(row['ticks']) is list and len(row['ticks']) == 2
+                            and all(type(tick) is int and 0 <= tick < 2**64 for tick in row['ticks'])
+                            for row in rows), f'{name}: invalid timestamp data')
+                if timestamp_bound == 'BOUNDED_BY_HOST_WINDOW':
+                    times = sorted(bounded_interval_ns(
+                        start_tick=row['ticks'][0], end_tick=row['ticks'][1],
+                        valid_bits=identity['timestamp_valid_bits'],
+                        period_ns=identity['timestamp_period_ns'],
+                        available=row['available'],
+                        host_upper_bound_ns=_host_window_ns(row, name)) / 1000
+                        for row in rows)
+                else:
+                    mask = (1 << identity['timestamp_valid_bits']) - 1
+                    times = sorted(((row['ticks'][1] - row['ticks'][0]) & mask) * period_us
+                                   for row in rows)
                 by_arm[str(arm)] = {'samples': len(times), 'median_us': statistics.median(times),
                                     'min_us': times[0], 'max_us': times[-1]}
             timings[str(round_no)] = by_arm
@@ -107,6 +163,7 @@ def verify(root, binary_name='reduce.exe'):
                          'subgroup': subgroup, 'queue': identity['queue_family'],
                          'timestamp_valid_bits': identity['timestamp_valid_bits'], 'clock_period_ns': identity['timestamp_period_ns'],
                          'timed_dispatch_pairs': len(observations) // 2 - len(plan['round_order']) * plan['warmup_per_arm'],
+                         'timestamp_bound': timestamp_bound,
                          'timings': timings}
         if execution_path == 'compute-only':
             results[name].update(execution_path=execution_path, queue_flags=identity['queue_flags'],

@@ -12,7 +12,7 @@ import zipfile
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests/fixtures"
 SCHEMA = "v22-offline-evidence-v1"
-KINDS = ("diagnostic", "static", "dynamic", "frame_ring", "reduction")
+KINDS = ("diagnostic", "static", "dynamic", "frame_ring", "reduction", "tile_attachment")
 MAX_BYTES = 32_000_000
 
 
@@ -71,6 +71,19 @@ def files_for(kind, root):
                     files.add(path.as_posix())
         return files
     plan = json_file(root, "plan.json")
+    if kind == "tile_attachment":
+        files = {"plan.json", "report.json"}
+        for name, *_ in plan["trials"]:
+            files.update((name + ".stdout", name + ".stderr"))
+        # Shader binaries are packed only when present beside the run
+        # (shaders/<name>.spv); when packed their hashes are verified on
+        # replay, when absent the plan hashes stay unverified and the
+        # replay result says so.  The probe binary is never packed, so
+        # plan.binary_sha256 is recorded identity only.
+        for shader in plan.get("shader_sha256", {}):
+            if (root / "shaders" / relative(shader)).is_file():
+                files.add("shaders/" + shader)
+        return files
     if kind in ("static", "dynamic", "frame_ring"):
         files = {"plan.json", "attempts.jsonl", "report.json"}
         order = ring_model()["trials"](plan) if kind == "frame_ring" else static_order(plan)
@@ -144,10 +157,15 @@ def replay_static(root, kind="static"):
         require(plan.get("dynamic_updates") in ("sparse", "full") and plan.get("sample_identity") == "frame-pair-v2"
                 and plan.get("instances") in (1000, 10000, 100000) and type(plan.get("force_low")) is bool
                 and plan.get("candidate") in ("fixed", "count")
-                and (not plan["force_low"] or plan["candidate"] == "fixed"),
+                and (not plan["force_low"] or plan["candidate"] == "fixed")
+                and isinstance(plan.get("disabled_features", []), list)
+                and all(name in ("firstInstance", "multiDrawIndirect", "drawIndirectCount")
+                        for name in plan.get("disabled_features", []))
+                and len(set(plan.get("disabled_features", [])))
+                    == len(plan.get("disabled_features", [])),
                 "invalid planned dynamic workload")
     else:
-        require(not {"dynamic_updates", "force_low", "candidate"} & plan.keys(),
+        require(not {"dynamic_updates", "force_low", "candidate", "disabled_features"} & plan.keys(),
                 "dynamic selection is outside the static replay contract")
     journal = [json.loads(row) for row in (root / "attempts.jsonl").read_text(encoding="utf-8").splitlines()]
     order = static_order(plan)
@@ -187,7 +205,8 @@ def replay_static(root, kind="static"):
                                                      warmup_frames=plan["warmup_frames"],
                                                      dynamic_updates=plan.get("dynamic_updates"),
                                                      instances=plan.get("instances"),
-                                                     force_low=plan.get("force_low", False)))
+                                                     force_low=plan.get("force_low", False),
+                                                     disabled_features=plan.get("disabled_features", ())))
             keys = observed.keys()
             if not ids and "validation_enabled" not in recorded:
                 keys = keys - {"validation_enabled"}
@@ -202,6 +221,30 @@ def replay_static(root, kind="static"):
             and decision.get("relative_p95_delta") == reference.get("relative_p95_delta"),
             "static adoption decision differs")
     return {"plan_sha256": plan_hash, "rounds": rounds, **decision}
+
+
+def replay_tile(root):
+    plan = json_file(root, "plan.json")
+    report = json_file(root, "report.json")
+    plan_hash = sha((root / "plan.json").read_bytes())
+    model = runpy.run_path(str(FIXTURES / "tile_attachment_lab/run.py"))
+    # The runner's own judge_report re-derives every trial from the raw
+    # stdout/stderr bytes; archived commands are compared as data and are
+    # never executed, and no archived binary is run.
+    result = model["judge_report"](
+        plan, report,
+        lambda name, suffix: (root / relative(name + suffix)).read_bytes(),
+        plan_sha256=plan_hash)
+    packed_shaders = sorted(
+        name for name in plan.get("shader_sha256", {})
+        if (root / "shaders" / name).is_file())
+    for name in packed_shaders:
+        require(sha((root / "shaders" / name).read_bytes()) == plan["shader_sha256"][name],
+                f"tile shader hash mismatch: {name}")
+    result["plan_sha256"] = plan_hash
+    result["shader_hashes_verified"] = packed_shaders == sorted(plan.get("shader_sha256", {}))
+    result["binary_hash_verified"] = False
+    return result
 
 
 def unpack(archive, destination):
@@ -237,6 +280,8 @@ def replay(archive, expected_sha256):
             result = replay_static(root, kind)
         elif kind == "frame_ring":
             result = ring_model()["replay_ring"](root)
+        elif kind == "tile_attachment":
+            result = replay_tile(root)
         else:
             model = runpy.run_path(str(FIXTURES / "compute_reduction_lab/verify.py"))
             result = model["verify"](root, reduction_binary(root))

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 
@@ -207,6 +208,9 @@ void execute(ReductionContext &lab, VkPipeline pipeline, uint32_t width, uint32_
   for (uint32_t i = 0; i <= groups; ++i)
     output[i] = Guard;
 
+  // The host window encloses recording, submission and the observed fence
+  // completion; replay rejects GPU intervals longer than it.
+  const auto hostStart = std::chrono::steady_clock::now();
   lab.begin();
   lab.barrier(VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_WRITE_BIT,
               VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT |
@@ -224,6 +228,7 @@ void execute(ReductionContext &lab, VkPipeline pipeline, uint32_t width, uint32_
   lab.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
               VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
   lab.submit();
+  const auto hostEnd = std::chrono::steady_clock::now();
 
   uint64_t total = 0;
   for (uint32_t group = 0; group < groups; ++group) {
@@ -254,7 +259,16 @@ void execute(ReductionContext &lab, VkPipeline pipeline, uint32_t width, uint32_
                              VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT));
     if (!ticks[0][1] || !ticks[1][1])
       throw std::runtime_error("Reduction timestamp unavailable");
-    std::cout << ",\"ticks\":[" << ticks[0][0] << "," << ticks[1][0] << "]";
+    const auto hostNs = [](std::chrono::steady_clock::time_point time) {
+      return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                 time.time_since_epoch())
+          .count();
+    };
+    std::cout << ",\"ticks\":[" << ticks[0][0] << "," << ticks[1][0]
+              << "],\"available\":[" << ticks[0][1] << "," << ticks[1][1]
+              << "],\"queue_index\":0"
+              << ",\"host_start_ns\":" << hostNs(hostStart)
+              << ",\"host_end_ns\":" << hostNs(hostEnd);
   }
   std::cout << "}\n";
 }

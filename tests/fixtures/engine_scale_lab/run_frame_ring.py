@@ -10,6 +10,7 @@ import time
 import uuid
 
 from run_static_measurement import digest, observe_temperature, summarize
+from timestamp_interval import bounded_interval_ns
 
 
 SCOPE = 'FRAME_RING_DYNAMIC_OFFSCREEN'
@@ -55,7 +56,8 @@ def inspect_phase(header, frames, first, expected_count, phase, plan, arm, run_i
             and 0 <= begin <= end and (not expected_count or begin < end),
             f'{phase}: phase/sample count or host window mismatch')
     bits, period = clock['timestamp_valid_bits'], clock['timestamp_period_ns']
-    mask = (1 << bits) - 1
+    require(type(bits) is int and 1 <= bits <= 64 and type(period) in (int, float)
+            and math.isfinite(period) and period > 0, f'{phase}: invalid timestamp clock properties')
     require(end - begin < (1 << bits) * period, f'{phase}: the phase cannot disambiguate timestamp wrap')
     payload_size = 32 * (plan['instances'] if plan['updates'] == 'full' else plan['instances'] // 100)
     for index, frame in enumerate(frames):
@@ -92,7 +94,15 @@ def inspect_phase(header, frames, first, expected_count, phase, plan, arm, run_i
         ('prepare_to_fence_observed_ns', 'start_ns', 'wait_end_ns'),
     ):
         host[name] = summarize([sample[end_key] - sample[begin_key] for sample in frames])
-    gpu = {name: summarize([((frame['ticks'][j] - frame['ticks'][i]) & mask) * period for frame in frames])
+    # Each GPU interval must fit inside its own enclosing host window
+    # (preparation start through the observed fence completion); a modulo
+    # difference longer than that window is impossible, not a sample.
+    gpu = {name: summarize([bounded_interval_ns(
+               start_tick=frame['ticks'][i], end_tick=frame['ticks'][j],
+               valid_bits=bits, period_ns=period,
+               available=(frame['available'][i], frame['available'][j]),
+               host_upper_bound_ns=frame['wait_end_ns'] - frame['start_ns'],
+               strict_disambiguation=True) for frame in frames])
            for name, (i, j) in GPU_INTERVALS.items()}
     return {'elapsed_ns': end - begin, 'phase_ns_per_frame': (end - begin) / expected_count,
             'mapped_bytes_total': expected_count * payload_size,
@@ -108,7 +118,9 @@ def inspect_output(path, plan, name, arm):
     identity, = [row for row in rows if 'measurement_identity' in row]
     workload, = [row for row in rows if 'dynamic_updates' in row]
     require(capability['device_uuid'] == plan['device_uuid'] and capability['selection'] == 'explicit_uuid'
-            and capability['timestamps_selected'] == 1 and capability['force_low_requested'] == 0,
+            and capability['timestamps_selected'] == 1 and capability['force_low_requested'] == 0
+            and type(capability.get('queue_family')) is int and capability['queue_family'] >= 0
+            and type(capability.get('queue_index')) is int and capability['queue_index'] >= 0,
             'device or queue capability mismatch')
     bits, period = capability['timestamp_valid_bits'], capability['timestamp_period_ns']
     require(type(bits) is int and 1 <= bits <= 64 and type(period) in (float, int)

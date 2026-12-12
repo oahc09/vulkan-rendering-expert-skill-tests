@@ -10,10 +10,11 @@ Requirements: Python 3.10+, pytest, pyyaml. Optional token measurement: tiktoken
 |---|---|---|
 | Static | `python -m pytest -q -m static tests` | Source structure, release contract, and harness unit/regression checks |
 | Snapshot | `python -m pytest -q -m snapshot tests` | Four historical v1.0.8 responses still satisfy their original assertions |
-| Live | `VULKAN_LIVE_RUN_DIR=/path/run python -m pytest -q -m live tests` | A fresh 12-case run has intact provenance and passes lexical smoke gates |
+| Live | `VULKAN_LIVE_RUN_DIR=/path/run python -m pytest -q -m live tests` | A fresh 120-case registry run has intact provenance and passes lexical smoke gates |
 
 `python -m pytest -q tests` runs all layers; without VULKAN_LIVE_RUN_DIR, the
-12 Live cases explicitly SKIP. A skipped run is neither a pass nor a model
+120 registry Live cases explicitly SKIP (plus the six V22-03 cohort cases
+without VULKAN_LIVE_V22_03_RUN_DIR). A skipped run is neither a pass nor a model
 failure. Static and Snapshot success cannot be reported as Live success.
 Historical responses in responses_v1_0_8 are preserved unchanged. Their original
 model identity and generation parameters were not recorded; they are historical
@@ -88,10 +89,30 @@ section, source file hash, selected content hash and line range. Original failur
 outputs are kept. Existing output directories are refused. Timeout/error state
 is recorded; absent output is not fabricated. No-model runs write only an honest
 skipped manifest; --require-live changes that state to nonzero exit code 2.
---case permits a diagnostic subset, but --check requires all 12 cases.
+--case permits a diagnostic subset, but --check requires all 120 registry cases.
 
 Mock responses occur only in test_live_runner.py temporary unit fixtures, labeled
 UNIT TEST ONLY. They never enter live result directories or count as inference.
+
+### V22-03 independent cohort (six diagnostic-boundary cases)
+
+`--cohort v22-03` runs the six frozen prompts from
+`coverage/v1.0.22/v22-03-prompts.json` as an independent cohort. Only
+id/prompt are extracted into model input (extra per-case fields fail
+closed); scoring criteria stay reviewer-side, and the runner generates a
+human scoring-sheet template (`scoring-sheet.md`: conclusion boundary /
+next executable check / rejection-condition trigger, PASS/PARTIAL/FAIL)
+in the output directory after generation. The cohort gate is
+`VULKAN_LIVE_V22_03_RUN_DIR=/path/run python -m pytest -q -m live tests`
+and additionally asserts hard-rule read, routing-entry read, entry read
+order and knowledge-paragraph hits from the recorded trajectory; R1-R5
+semantic compliance, routing correctness and hallucination review remain
+manual. This denominator is separate from the 120-case registry gate, the
+original-12 provider-token efficiency comparison and the historical 36
+items. As of the v1.0.22 R2 closeout wiring, none of the six V22-03 cases,
+the original-12 efficiency comparison, or the 36 items has been executed
+with a real host/model; all remain NOT_RUN/UNVERIFIED and mock harness
+tests must not be reported as Live results.
 
 ## Source and context comparison
 

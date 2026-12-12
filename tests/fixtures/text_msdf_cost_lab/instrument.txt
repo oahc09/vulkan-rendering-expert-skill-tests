@@ -11,4 +11,5 @@
     uint64_t mask=costBits==64?~uint64_t(0):((uint64_t(1)<<costBits)-1);
     costGpuNs=double((result[2]-result[0])&mask)*costPeriod;
     if(costGpuNs<=0||!std::isfinite(costGpuNs))throw std::runtime_error("invalid GPU interval");
+    if(costGpuNs>costSubmitNs+costWaitNs+costPeriod)throw std::runtime_error("GPU interval exceeds enclosing host submit+wait window");
   }

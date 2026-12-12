@@ -40,7 +40,7 @@ struct Simulation {
  void timing(const std::string&name,uint32_t count){
   double cpuMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-cpuStart).count();
   std::ofstream f(out/"timings.jsonl",std::ios::app);f<<std::setprecision(17)<<"{\"phase\":\""<<name<<"\",\"cpu_record_submit_wait_ms\":"<<cpuMs<<",\"dispatches\":"<<dispatches<<",\"timestamp_valid_bits\":"<<v.timestampBits<<",\"timestamp_period_ns\":"<<v.properties.limits.timestampPeriod<<",\"gpu_stage_ms\":[";
-  if(v.timestamps){uint64_t q[4]{};VK(vkGetQueryPoolResults(v.device,v.queries,0,count,sizeof(q),q,8,VK_QUERY_RESULT_64_BIT));uint64_t mask=v.timestampBits==64?UINT64_MAX:(uint64_t(1)<<v.timestampBits)-1;for(uint32_t i=1;i<count;i++){if(i>1)f<<',';f<<((q[i]-q[i-1])&mask)*v.properties.limits.timestampPeriod/1e6;}}
+  if(v.timestamps){uint64_t q[6]{};VK(vkGetQueryPoolResults(v.device,v.queries,0,count,sizeof(q),q,16,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WITH_AVAILABILITY_BIT));uint64_t mask=v.timestampBits==64?UINT64_MAX:(uint64_t(1)<<v.timestampBits)-1;for(uint32_t i=0;i<count;i++)require(q[2*i+1]!=0,"unavailable timestamp after fence");for(uint32_t i=1;i<count;i++){double stageNs=double((q[2*i]-q[2*(i-1)])&mask)*v.properties.limits.timestampPeriod;require(stageNs<=cpuMs*1e6+v.properties.limits.timestampPeriod,"GPU stage interval exceeds enclosing host window");if(i>1)f<<',';f<<stageNs/1e6;}}
   f<<"],\"gpu_stage_names\":"<<(name=="tick"?"[\"simulate\",\"normal_bounds\"]":"[\"draw\",\"image_readback\"]")<<",\"hardware_performance_claim\":false}\n";
  }
 
